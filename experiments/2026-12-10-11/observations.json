@@ -1,0 +1,29 @@
+{
+  "description": "Aggregate frequencies only. Digits are explained in METHODS.md.",
+  "earlier": {
+    "columns": ["rrf_given", "rrf_expanded", "given4", "expanded4"],
+    "counts": {
+      "primary": {"0000": 6, "0010": 1, "0011": 8, "1111": 2},
+      "additional": {"0000": 11, "0001": 3, "0010": 1, "0011": 34, "1011": 6, "1111": 5}
+    }
+  },
+  "new": {
+    "columns": ["local", "given", "expanded", "deeper"],
+    "counts": {
+      "semantic_ok": {"0000": 4, "0001": 1, "0010": 2, "0111": 2, "2211": 1, "2222": 3},
+      "semantic_abstain": {"0000": 1, "2222": 1},
+      "repeat_ok": {"0000": 2, "0004": 1, "1111": 1, "4444": 15},
+      "repeat_abstain": {"4444": 2},
+      "repeat_invalid": {"1111": 1, "4444": 2}
+    }
+  },
+  "navigation": {
+    "linked": 186, "isolated": 8, "edges": 327,
+    "unchanged_preface_tokens": 36766, "neutral_preface_tokens": 36783,
+    "with_navigation_tokens": 38884, "gates": 57, "visible_edges": 179,
+    "judge_pairs": {
+      "plain": {"10000/10000": 10, "01100/11100": 1, "00000/10000": 1},
+      "navigation": {"10000/10000": 10, "10001/11100": 1, "missing": 1}
+    }
+  }
+}

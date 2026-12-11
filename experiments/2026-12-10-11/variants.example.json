@@ -1,0 +1,7 @@
+{
+  "required": ["condition", "correction", "source", "exception"],
+  "entries": [
+    [{"cost": 5, "covers": ["condition"]}, {"cost": 3, "covers": ["correction"]}],
+    [{"cost": 4, "covers": ["source"]}, {"cost": 1, "covers": []}]
+  ]
+}
