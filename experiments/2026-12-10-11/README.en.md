@@ -132,4 +132,14 @@ One assessment was missing for technical reasons. All three cases came from the 
 
 This small study leaves the broader value of graph navigation open. **Did Hikaru mention the past? Did the memory influence the reply appropriately? Did usable evidence reach the model?** Record those answers separately. To study whether Hikaru seems to know someone well, decide in advance which choices, tone or judgments should reflect their shared history and when it would be more natural to leave that history unspoken.
 
+## What did our scoring assume?
+
+Looking back at these two days of experiments, we noticed an assumption behind every attempt to judge memory use from a single reply. **If the model used a memory successfully, a judge should be able to spot some trace of it in the reply.**
+
+That assumption makes it easy to miss what never happened. Remembering an earlier explanation might spare someone a repeated question. Knowing they would rather leave a subject alone might keep Hikaru from asking a follow-up. A judge sees only the reply, never the question Hikaru might otherwise have asked. Even identical replies with and without the memory leave two possibilities open. Hikaru may have taken the memory into account and left it unspoken, or it may have played no part. Conversely, even an accurate recollection can be an unwelcome interruption.
+
+The scores of **0/12 and 0/11** tell us only that no reply met every criterion in both judges’ assessments. We cannot infer how often memory influenced the replies. We also have no grounds to count every omission as a success.
+
+In a follow-up, we could specify in advance what the memory should change, what it should help Hikaru avoid and when the subject is best left alone. We could then repeat the same scene with and without the evidence and check, for example, whether Hikaru asks fewer redundant questions. For an individual reply, a valid judgment would be **“The response was appropriate. We can’t tell whether the memory contributed.”** The comparison can estimate how providing the memory affects behavior while leaving the reason for any single omission unresolved.
+
 [Aggregate counts](observations.json) · [Scripts, input formats and reproduction limits](METHODS.md) · [Known limitations](../../docs/en/limitations.md)
