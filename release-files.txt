@@ -220,6 +220,9 @@ experiments/2026-12-10-11/METHODS.md
 experiments/2026-12-10-11/README.en.md
 experiments/2026-12-10-11/README.ja.md
 experiments/2026-12-10-11/README.md
+experiments/2026-12-10-11/SOURCES.en.md
+experiments/2026-12-10-11/SOURCES.ja.md
+experiments/2026-12-10-11/SOURCES.md
 experiments/2026-12-10-11/features.py
 experiments/2026-12-10-11/gates.py
 experiments/2026-12-10-11/graph.example.json

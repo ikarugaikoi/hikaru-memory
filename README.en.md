@@ -12,7 +12,7 @@ Personal AI memory tools for an ongoing relationship. Hikaru preserves experienc
 
 **[LoCoMo memory experiment report](docs/en/locomo-2026-11-02.md)**: experiments from October 31 to November 2, 2026, covering transcript retrieval, a full-context baseline, memory consolidation, and conversation review, with the actual prompts, automated scores, and costs.
 
-**[Explorations and negative results](experiments/README.md)** · [Distinguishing encoding, retrieval and utilization](experiments/2026-12-10-11/README.en.md) (December 10–11, 2026), with aggregate counts and offline reproduction scripts.
+**[Exploratory studies and negative results](experiments/README.md)** · [When Hikaru seems to forget, what should we check?](experiments/2026-12-10-11/README.en.md) (December 10–11, 2026). Includes aggregate results, offline scripts and [notes on the research behind the experiments](experiments/2026-12-10-11/SOURCES.en.md).
 
 Hikaru combines a **Haskell core with Python retrieval and support tools**, exposed through a command line to a tool-using model. It currently targets **macOS and Claude Code session logs and hooks**. Consolidation and some background activities require model calls. Memory files, indexes, and activity state are stored locally; anything supplied to a cloud model still enters that provider's context.
 

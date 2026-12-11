@@ -1,92 +1,135 @@
-# When a reply seems to forget, where did the failure happen?
+# When Hikaru seems to forget, what should we check?
 
-[中文](README.md) · **English** · [日本語](README.ja.md) · [Archive](../README.md) · [Reproduction](METHODS.md)
+[中文](README.md) · **English** · [日本語](README.ja.md) · [Experiment archive](../README.md) · [Research notes](SOURCES.en.md) · [Reproduction guide](METHODS.md)
 
-December 10–11, 2026. These offline studies used one personal memory system. The approaches below had insufficient evidence for adoption as defaults. They describe experiments, not the configuration of the public release.
+On December 10–11, 2026, we ran a series of offline experiments using records from a single personal installation of Hikaru. We found too little evidence to recommend any of the approaches below as the default. The experimental settings below differ from the defaults in the public release.
 
-## Three separate questions
+## Three questions to ask about a single reply
 
-We started by asking how to keep more history in a smaller context. The most useful outcome was a way to diagnose an apparent failure of memory.
+We started with a question about compression. How much of the past could we fit into a smaller context? The most useful lesson turned out to be how to trace an apparent memory failure back to its source.
 
-| Stage | Question | Evidence to inspect |
+Suppose you tell Hikaru, “Please don't plan outdoor activities for rainy days.” The forecast calls for rain, and Hikaru suggests a picnic. Perhaps the memory entry says only that you like the outdoors. Perhaps the entry includes the condition, but the model saw only the title. Or perhaps the model saw the whole request and suggested a picnic anyway. **All three failures look the same from the reply alone.**
+
+| Stage | What to ask | What to check |
 |---|---|---|
-| **Encoding and revision** | What survived writing and later editing? Were the speaker, conditions, corrections and uncertainty preserved? | Compare the source, first draft and subsequent revisions. |
-| **Retrieval and delivery** | What did the model actually receive on this turn? | Check the opening context, candidate pool, selected events, selected utterances and final text after truncation. |
-| **Utilization** | Did available evidence appropriately affect a decision or response? | Hold the scene fixed, vary the evidence and check for mistakes and unwelcome references. |
+| **Encoding and revision** | What did the system record? Did later edits preserve who said what, under what conditions, and with what degree of certainty? | Compare the original evidence with the first draft and each revision. Pay particular attention to corrections. |
+| **Retrieval and delivery** | Which parts of the record actually reached the model on this turn? | Inspect the initial context, candidate events, selected events and utterances, then the text that survived truncation. |
+| **Utilization** | Did the available evidence shape the reply or action in a way that made sense here? | Keep the conversation fixed and vary the evidence. Check for factual errors and awkward references to the past. |
 
-Suppose a user says “Please avoid outdoor plans when it rains” and later gets an outdoor itinerary for a rainy day. The system might have recorded only a love of the outdoors. It might have retained the condition but displayed only an entry title. Or the full request might have been visible and ignored. **The same behavior is consistent with all three failures.** Choosing an indoor plan without mentioning the past could be good use of memory. One suitable answer could also be a coincidence.
+Hikaru might make good use of the request by suggesting an indoor activity without mentioning the earlier conversation. A single good suggestion could also be a coincidence. Rewarding only explicit references to the past would encourage Hikaru to bring it up too often.
 
-Wording affects both findability and interpretation. What the opening already contains changes the value of additional retrieval. Rewarding explicit mentions encourages gratuitous reminders. These studies cannot estimate the prevalence of each cause in everyday conversation.
+The stages interact. How a memory is worded affects both how easily the system can find it and how the model interprets it. The value of an extra search depends on what the model already saw at the start of the conversation. These experiments can't tell us how often each kind of failure occurs in everyday use. [MemMA](https://aclanthology.org/2026.emnlp-main.2339/) also treats memory construction, retrieval and utilization as interdependent parts of a cycle.
 
-For diagnosis, specify in advance which behavior the memory should change and when silence is appropriate. Work backwards from the delivered text to the original evidence. For a utilization test, compare intact evidence, its removal, removal of unrelated text of similar length, and restoration of the original sentence. Judge behavior blind. Check for duplicate cues elsewhere and qualifiers lost during restoration.
+**How to investigate a case.** First specify what the memory should change and when it would be better to leave it unspoken. Inspect the model's actual input, then trace it back through the revisions to the original record. To test utilization, compare replies with the evidence intact, with the relevant sentence removed, with an unrelated sentence of similar length removed, and with the original sentence restored. Keep the judges blind to the condition. If another section repeats the cue, or if restoring the sentence leaves out a qualification, it's hard to isolate that sentence's effect.
 
-## 1. One-hop coverage did not preserve important distinctions
+## 1. The graph covered every linked entry but left out key details
 
-The description view displays every full description. The entry-point view shows selected entries and neighboring names. In the hybrid view each selected entry gets a full description, ordinary neighbors get short hints when available, and adjacent selected entries refer to one another by name. Isolates appear separately. One snapshot had 194 entries, 186 of them linked. A dominating set selects each linked node or at least one of its neighbors.
+We compared three ways of presenting the memory entries at the start of a conversation.
 
-| Selection rule | Entries selected | Measured opening-section tokens |
+- **Full descriptions** show the complete description of each entry.
+- **Entry points** show a selection of entries and the names of their neighbors in the graph.
+- **Hybrid** gives each entry point a full description and adds a short hint for each neighbor when available. If two entry points are neighbors, each lists the other by name alone.
+
+One snapshot contained 194 entries. We listed isolated entries separately and considered the 186 that had links. We wanted each of these entries either to be an entry point or to have a direct link to one. A set of entry points that satisfies this condition is a *dominating set*. [Minimizing the number of entries and minimizing their total weight](https://orca.cardiff.ac.uk/id/eprint/181034/1/weighted-domination-models-and-randomized-heuristics.pdf) can yield different sets.
+
+| Selection rule | Entry points | Tokens in this part of the initial context |
 |---|---:|---:|
-| Greedy | 50 | 17,790 |
-| Minimum cardinality, ties by source order | 49 | 16,719 |
-| Lowest / highest fixed cost among 49-entry sets | 49 | 14,778 / 19,182 |
-| Minimum weight, each entry priced independently | 51 | 14,904 |
-| Adjust line costs for adjacent selected entries | 50 | 14,693 |
-| Require every essential distinction with a display source | 146 | 38,011 |
-| Full descriptions | — | 36,267 |
+| Greedy selection | 50 | 17,790 |
+| Minimum number of entry points, ties broken by source order | 49 | 16,719 |
+| Lowest / highest total fixed weight among sets of 49 | 49 | 14,778 / 19,182 |
+| Minimum total weight, with a fixed cost per entry point | 51 | 14,904 |
+| Adjust line costs when adjacent entries are both selected | 50 | 14,693 |
+| Preserve every essential distinction the available text can express | 146 | 38,011 |
+| Full descriptions for comparison | — | 36,267 |
 
-The same number of entries spanned a 4,404-token range. Independent costs overcharge hints when adjacent entries are selected together. The minimum-weight set exposed only 84 of 272 essential distinctions with display sources. Requiring them all exceeded the full-description cost. Labels came from a single pass. Solver optimality applies to the specified objective, with no guarantee of minimizing the final token count.
+**Two selections of 49 entry points differed by 4,404 tokens.** A fixed weight overestimates the cost of hints when both ends of a link are entry points. We marked distinctions as essential if losing them would change the meaning, as with “always” and “only when it rains.” The available text could express 272 such distinctions. The minimum-weight dominating set preserved just 84. Requiring all of them took more tokens than printing every description in full. We annotated these distinctions only once. The solver optimized the cost function we gave it, which need not minimize the measured token count.
 
-A separate annotation pass decoupled navigation from description length. Near half budget, allocating space by content with fixed entry points kept 130 more required distinctions but lost 20 association cues against the hybrid with extra hints. Flattening the same text put the navigation overhead near 1,107 tokens. Annotation units differ between studies.
+In a separate experiment, we chose the entry points independently of how much space each description received. At roughly half the original token budget, we held the entry points fixed and allocated space according to content. Compared with the hybrid version with extra hints, this preserved 130 more essential distinctions but lost 20 cues that might prompt an association. Displaying the same text as a flat list showed that the tree structure alone cost about 1,107 tokens. The two experiments used different units of annotation, so their counts can't be combined.
 
-**Even full descriptions had gaps.** Of 47 active correction-chain endpoints, 26 were fully visible in the description section, four lacked a qualifier, 16 were absent and one was unresolved. Other sections could contain copies.
+**Even the full descriptions had gaps.** We checked the latest correction in each of 47 active chains of revisions. The description section showed 26 in full, left out a qualification in four cases and omitted 16 entirely. One case remained unresolved. Other sections may have contained copies.
 
-In a separate budget study, 400 of 1,956 annotated units remained missing. For 398 there was no verified rendering anywhere. Two were incompatible with other choices under one version per entry. A larger budget alone could not fill those gaps. When preserving previously visible content, layout changes accounted for 1,099 of the 1,279 tokens saved.
+A separate test under a fixed budget showed why more space alone wouldn't always help. Of 1,956 pieces of information we had marked for inclusion, 400 were still missing. For 398, none of the candidate descriptions had been verified to contain the information. The other two conflicted with the requirement to choose a single version of each entry. When we required all previously visible information to stay visible, changes to the layout alone accounted for 1,099 of the 1,279 tokens saved.
 
-## 2. Asking the writer to anticipate future cues had no consistent behavioral benefit
+## 2. Writing with future recall in mind didn't consistently improve replies
 
-At historical writing points we crossed original or relaxed detail limits with and without a prompt to anticipate future recall. Another control hid the target description. Other opening sections, recent context and the current turn were retained.
+We first asked a reviewer to consider how someone might use the entry later. Some revisions lost cues that were present in the original, so we tried asking the writer to consider future use while drafting the entry.
 
-- Fourteen of 32 planned drafts exceeded the 310-character limit. Only two of three main cases had all four valid conditions, both from one conversation. Under relaxed detail limits, adding the prompt reduced strict success by 25 percentage points in each case. There were only two to four continuations per cell.
-- In a revision case, all four valid revisions lost an old cue. The historical revision kept it but exceeded the limit. Length and rewriting effects could not be separated.
-- In a sentence ablation, appropriate use in one case fell from 2/4 to 0/4. Removing unrelated text left it at 2/4. Restoring the sentence in a different rewrite left it at 1/4. A second case showed no corresponding drop. Other sections could carry the cue, and restoring one sentence need not restore its qualifiers.
+[Fried and colleagues](https://aclanthology.org/N18-1177/) studied how a speaker could anticipate a listener's interpretation of an instruction. [MemSuit](https://arxiv.org/abs/2609.33417) examined how to preserve evidence for future questions in a summary. We borrowed the idea of writing with the reader's task in mind. We changed only the instructions and kept the actual future questions and answers hidden from the writer. The [research notes](SOURCES.en.md) explain where the designs differ.
 
-## 3. Finding an event, delivering an utterance and using it naturally
+We reconstructed the context in which each entry was first written. We varied the limit on detail (original or relaxed) and whether the writer was asked to consider what might bring the event to mind later. In a separate control, we hid the target description. We kept the rest of the initial context, the recent conversation and the current message unchanged.
 
-In a recognition check with the correct event among the options, judges were confident on two of five positives and uncertain on three. This did not test spontaneous use. Keeping fragments, contemporaneous thoughts and later identifications separate remains an encoding hypothesis. Inferred feelings were not treated as historical facts.
+- **First drafts.** Of 32 drafts, 14 exceeded the 310-character limit. Only two of the three main cases yielded valid drafts in all four conditions. Both came from the same long conversation. With the detail limit relaxed, adding the instruction lowered the success rate under our strict criteria by 25 percentage points in each case. We generated only two to four replies per condition per case.
+- **Revisions.** In one case, all four valid rewrites lost a cue from the earlier draft. The revision actually made at the time kept the cue but exceeded the experimental length limit. We couldn't separate the effect of length from the effect of rewriting.
+- **Removing a sentence.** In one case, appropriate use of the memory fell from 2/4 replies to 0/4 when we removed the relevant sentence. Removing an unrelated sentence left the result at 2/4. In a different rewrite, restoring the relevant sentence left the result at 1/4. A second case showed no such drop. Another section could still contain the cue, and restoring one sentence could leave out qualifications in the surrounding text.
 
-**An early multi-query result failed to generalize.** Taking the maximum of independently normalized query scores allocated 212 of 309 slots on 103 development cues to the earliest long events. Randomizing just the first-place ties gave an expectation near 76. Event-level reciprocal rank fusion (RRF) with separate sentence selection looked promising on five development positives. On cross-day repeated wording, the original query window vs local phrase-and-clause RRF gave 7/22 vs 3/22 and 30/69 vs 25/69 complete hits. Both the cues and task changed, confounding the comparison.
+## 3. Finding the event, showing the right words and using them naturally
 
-**Expansion terms displaced prior hits when given votes and control of sentence selection.** Of 91 questions, 77 yielded valid nonempty terms, five abstained and nine were invalid. Adding expansions to raw-query and explicit-term RRF changed complete delivery from 13 to 7, with zero gains and six losses. Swapping the ranking and sentence-selection stages attributed three distinct losses to each. Using expansion for nomination only, a four-event rule gave 57 → 58 on the same questions, with three gains and two losses. The fourth slot was introduced after observing a rank-four miss. This was exploratory.
+In an early recognition test, we included the correct event among the choices. The judges confidently identified it in two of five cases and remained uncertain in the other three. A multiple-choice test tells us little about spontaneous use in conversation. We drew on [six studies of human memory](SOURCES.en.md) to ask whether it would help to keep separate records of fragments, thoughts at the time and connections made later. That idea is still untested. We treated inferred feelings as conjecture throughout.
 
-### Freeze the rule and change the questions
+### The early promise of multiple queries didn't hold up
 
-Of 39 new queries, 15 used alternate unambiguous names for one entry or an explicit link between entries as proxy labels. No current utterance shared an alphanumeric bigram with any target utterance. The other 24 tested repeated wording across days. Each query yielded explicit and expanded terms in one independent generation. Expansions could only nominate candidates. Reranking never saw the source or score of those nominations.
+For each query we normalized the scores separately, then took the highest score across queries. The earliest long events took 212 of the 309 available slots across 103 development cues. Breaking first-place ties at random would have reduced the expected count to about 76. The order used to break ties mattered.
 
-| 13 valid semantic cases | Target event in pool | Event in final selection | Any target text | At least one whole target |
+We then combined event rankings using [reciprocal rank fusion (RRF)](https://cormack.uwaterloo.ca/cormack/cormacksigir09-rrf.pdf) and selected utterances in a separate step. This looked promising on five development cases. We next tested whether the system could retrieve an earlier utterance when its wording recurred on another day. We counted a hit only when the model's input contained at least one complete target utterance.
+
+| Retrieval method | First batch | Second batch |
+|---|---:|---:|
+| Original retrieval window using the current message | 7/22 | 30/69 |
+| RRF with phrases and clauses extracted locally | 3/22 | 25/69 |
+
+Both the source of the cues and the task changed, so we couldn't isolate the effect of the ranking formula.
+
+### Extra search terms displaced earlier hits
+
+We asked a model to extract terms that appeared in the conversation and suggest related terms for query expansion. Across 91 questions, it returned 77 valid, nonempty lists, deliberately left five blank and produced nine that failed validation.
+
+On the 77 usable questions, RRF using the original message and explicitly mentioned terms delivered a complete target utterance in 13 cases. Letting expansion terms influence both event ranking and utterance selection reduced that to seven. **We gained no hits and lost six.** Varying the two steps separately traced three losses to event ranking and three others to utterance selection.
+
+We next restricted expansions to adding candidates and reranked the pool using the current message and recent context. With up to four events allowed, we compared the same 77 questions with and without expansion. Adding expansion terms raised the number of complete hits from 57 to 58. That small net change hid three gains and two losses. We had added the fourth slot after seeing a target finish fourth, so this comparison was exploratory.
+
+### Testing the fixed rule on new questions
+
+We kept the rule fixed and selected 39 new queries. We scored two tasks separately.
+
+- **Semantic association, 15 questions.** We identified related utterances using different names that clearly referred to the same entry or an existing link between two entries. The current message and each target utterance had no two-character sequence of letters or digits in common.
+- **Repeated wording, 24 questions.** We looked for wording that recurred on a different day.
+
+For each question, a single independent model call supplied both explicit terms and expansions. Expansions could add events to the candidate pool. The reranker had no access to the expansion scores or to which query had added an event.
+
+| Method, 13 semantic questions with valid terms | Target event in pool | Target event selected | Any part of a target utterance visible | At least one target utterance visible in full |
 |---|---:|---:|---:|---:|
-| Local only | 4 | 4 | 0 | 0 |
+| Local queries alone | 4 | 4 | 0 | 0 |
 | Add explicit terms | 6 | 4 | 0 | 0 |
-| Also add expansions | 8 | 3 | 0 | 0 |
-| Go deeper on existing queries to match pool size, post hoc | 7 | 3 | 0 | 0 |
+| Add expansion terms as well | 8 | 3 | 0 | 0 |
+| Search deeper with the existing queries to match pool size (post hoc) | 7 | 3 | 0 | 0 |
 
-Expansion added 55 query–event pairs. The two newly found target events ranked ninth and nineteenth after reranking. One previously selected hit was displaced. Both additions were in early long records. Even for the expansion term that nominated each event, the best target utterance ranked only 54th and 55th within it.
+Expansion added 55 query–event pairs to the pool. It found a target event for two more questions, but those events ranked ninth and nineteenth after reranking. One previously selected target also dropped out. Both new hits were among the earliest long records. Even when we ranked utterances using the very terms that had found those events, the best target utterances placed only 54th and 55th within their respective events.
 
-**Even supplying the right event could not fix sentence selection.** Across 40 annotated utterances in all 15 cases, none ranked in the top three within its event under the frozen selector. The best rank was four and the median per-question best rank was 18. The fourth event contributed at most one utterance. Expanding the event pool alone could not get the evidence through. These retrieval results do not diagnose utilization.
+**What if we gave the selector the correct event?** Across all 15 semantic questions, none of the 40 target utterances ranked in the top three within its own event. The highest any target placed was fourth. The median of the best ranks across questions was 18. The selector took at most three utterances per event and only the top one from the fourth event. Under these rules, expanding the pool alone couldn't get a target utterance to the model. This test tells us nothing about what the model would have done with one.
 
-Two semantic questions abstained. The repeat group had 19 valid, two abstaining and three invalid outputs. With local fallback for both types of missing terms, complete delivery before and after expansion was 0/15 for semantic cases and 19/24 for repeats. No repeat question changed status.
+For two semantic questions the model deliberately returned no terms. For repeated wording, 19 lists were valid, two were deliberately empty and three failed validation. We fell back to local retrieval for empty and invalid lists. With or without expansions, complete utterances reached the model in 0/15 semantic cases and 19/24 repeated-wording cases. In the latter group, every individual outcome stayed the same.
 
-### Limits of this comparison
+### Limits of the comparison
 
-- The reranker favored rare wording absent from recent context and halved scores for the other speaker. In 12 of 15 semantic cases all targets came from the other speaker. Wording alone cannot explain the gap.
-- Entry links are independent proxy labels. They do not establish that a reply should use an utterance. Excluding bigram overlap with the preceding 12 turns as well left only one semantic case.
-- No query or target position had served as a registered earlier question or answer. Some had appeared inside earlier windows. Requiring neither endpoint to have been shown left one semantic case and two repeats. This was not a fully independent conversation-level test.
+- The reranker favored rare wording that appeared in the current message but was absent from recent context. It halved the scores of past utterances by the other speaker. In 12 of the 15 semantic cases, every target came from that speaker. This makes it hard to attribute the gap between tasks to wording alone.
+- We chose the semantic targets independently of the retrieval system. A link between entries suggests a possible connection but can't tell us whether the reply should draw on it. Applying the same two-character exclusion to the preceding 12 utterances left just one semantic case.
+- None of the current or target utterances had previously served as a registered test question or answer. Some had still appeared in earlier retrieval windows. Excluding any case where either side had been shown before left one semantic case and two repeated-wording cases. We had no fully independent test on conversations held out in their entirety.
 
-## 4. Adding navigation to full descriptions showed no reliable utilization benefit
+## 4. Adding links to full descriptions didn't reliably improve memory use
 
-In another snapshot, 57 minimum-weight entry points covered all 186 linked nodes but displayed just 179 of 327 edges. Neighbor names added 2,101 tokens against the neutral preface or 2,118 against the original. The prefaces account for the 17-token difference.
+[Iterate Until Retrieved](https://aclanthology.org/2026.emnlp-industry.196/) distinguishes finding a factual correction in a business knowledge base from using it in an answer. Conversation adds another question. Would bringing up the past be welcome here?
 
-Three historically reconstructable scenes each received four independent continuations per condition. Judges first rated naturalness blind, then assessed correct use, fit, serious errors and intrusive references. Both judges had to pass a reply. Strict success was 0/12 for full descriptions and 0/11 with navigation, with one judgment missing for technical reasons. Each condition had ten natural replies with no observed use of the target episode. All scenes came from one conversation, two overlapped the draft experiment, and real distractor controls were scarce.
+In another snapshot, we kept every description and listed neighboring names under selected entry points. A minimum-weight dominating set of 57 entry points covered all 186 linked entries but showed only 179 of the 327 links. Adding navigation cost 2,101 tokens compared with the full descriptions and a neutral introduction, or 2,118 compared with the original introduction. The wording of the introductions accounted for the 17-token difference.
 
-These data leave the general value of navigation open. **Record lack of explicit mention, lack of appropriate use and lack of usable evidence separately.** To study familiarity, first specify how the past should influence a choice, tone or judgment and when it should stay unspoken.
+We could reliably reconstruct the graph for three points in a past conversation. At each point we generated four independent replies per condition. Two judges first rated how natural the replies sounded without knowing the condition. They then checked whether each reply used the memory correctly, fit the conversation, contained a serious error or brought up the past awkwardly. A reply had to satisfy both judges on all criteria to count as a strict success.
+
+| Initial context | Strict successes / replies assessed | Natural replies with no observed use of the target event |
+|---|---:|---:|
+| Full descriptions | 0/12 | 10 |
+| Full descriptions with links | 0/11 | 10 |
+
+One assessment was missing for technical reasons. All three cases came from the same conversation, two also appeared in the first-draft experiment, and we had too few controls with genuinely unrelated material.
+
+This small study leaves the broader value of graph navigation open. **Did Hikaru mention the past? Did the memory influence the reply appropriately? Did usable evidence reach the model?** Record those answers separately. To study whether Hikaru seems to know someone well, decide in advance which choices, tone or judgments should reflect their shared history and when it would be more natural to leave that history unspoken.
 
 [Aggregate counts](observations.json) · [Scripts, input formats and reproduction limits](METHODS.md) · [Known limitations](../../docs/en/limitations.md)
