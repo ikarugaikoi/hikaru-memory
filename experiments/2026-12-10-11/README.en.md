@@ -138,7 +138,19 @@ Looking back at these two days of experiments, we noticed an assumption behind e
 
 That assumption makes it easy to miss what never happened. Remembering an earlier explanation might spare someone a repeated question. Knowing they would rather leave a subject alone might keep Hikaru from asking a follow-up. A judge sees only the reply, never the question Hikaru might otherwise have asked. Even identical replies with and without the memory leave two possibilities open. Hikaru may have taken the memory into account and left it unspoken, or it may have played no part. Conversely, even an accurate recollection can be an unwelcome interruption.
 
-The scores of **0/12 and 0/11** tell us only that no reply met every criterion in both judges’ assessments. We cannot infer how often memory influenced the replies. We also have no grounds to count every omission as a success.
+### Revisiting the 20 natural replies in the graph experiment
+
+The strict success rates were **0/12** with full descriptions alone and **0/11** with links added. In each group, 10 replies sounded natural but showed no sign of drawing on the target event. **We have no basis for rescoring those 20 replies as successful instances of implicit memory use. Nor do we have enough evidence to classify all 20 as failures to use memory.**
+
+Several explanations fit what the judges observed, and some could overlap.
+
+- The model overlooked the memory.
+- It noticed the memory and judged that the moment did not call for mentioning it.
+- The memory changed how it understood the user’s current message.
+- The memory helped it avoid an inappropriate response.
+- Other memories in the initial context were already enough to produce the same behavior.
+
+The experiment varied whether links accompanied the full descriptions. Both groups retained the target memory and other cues that might have served the same purpose. We did not separately remove the target memory and those alternative cues in the same scene to see how behavior changed. The available controls cannot distinguish these explanations or tell us how often each applied across the 20 replies. The original scores stand.
 
 In a follow-up, we could specify in advance what the memory should change, what it should help Hikaru avoid and when the subject is best left alone. We could then repeat the same scene with and without the evidence and check, for example, whether Hikaru asks fewer redundant questions. For an individual reply, a valid judgment would be **“The response was appropriate. We can’t tell whether the memory contributed.”** The comparison can estimate how providing the memory affects behavior while leaving the reason for any single omission unresolved.
 
