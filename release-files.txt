@@ -234,6 +234,11 @@ experiments/2026-12-10-11/test_experiments.py
 experiments/2026-12-10-11/text.example.json
 experiments/2026-12-10-11/variants.example.json
 experiments/2026-12-10-11/variants.py
+experiments/2026-12-19/README.en.md
+experiments/2026-12-19/README.ja.md
+experiments/2026-12-19/README.md
+experiments/2026-12-19/replay.py
+experiments/2026-12-19/votes.csv
 experiments/README.md
 release-files.txt
 scripts/build.py

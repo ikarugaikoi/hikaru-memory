@@ -10,4 +10,5 @@ We keep a record of ideas we set aside, inconclusive experiments and findings th
 
 | 日期 / Dates / 日付 | 研究记录 / Study / 記録 | 复核与文献 / Methods and sources / 再現手順と参考文献 |
 |---|---|---|
+| 2026-12-19 | 评委看到了什么？ · What did the judge see? · 評価者に何が見えていたか　[中文](2026-12-19/README.md) · [English](2026-12-19/README.en.md) · [日本語](2026-12-19/README.ja.md) | [合成实验投票 / Votes / 投票結果](2026-12-19/votes.csv) · [复核 / Replay / 再集計](2026-12-19/replay.py) |
 | 2026-12-10 – 2026-12-11 | Encoding · Retrieval · Utilization　[中文](2026-12-10-11/README.md) · [English](2026-12-10-11/README.en.md) · [日本語](2026-12-10-11/README.ja.md) | [复核 / Methods / 再現](2026-12-10-11/METHODS.md) · [论文](2026-12-10-11/SOURCES.md) · [Papers](2026-12-10-11/SOURCES.en.md) · [文献](2026-12-10-11/SOURCES.ja.md) |
