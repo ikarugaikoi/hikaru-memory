@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | Native record commands; process routing lives in Hikaru.Fuutou.Entry.
-module Hikaru.Fuutou.CLI (runArguments,commandMisekechi) where
+module Hikaru.Fuutou.CLI (runArguments,commandMisekechi,commandKomoku,commandAmi) where
 import Data.List (intercalate)
 import Control.Monad (forM,when)
 import qualified Data.Text as T
@@ -10,15 +10,17 @@ import qualified Data.ByteString as B
 import qualified Data.Text.Encoding as TE
 import System.IO (stderr)
 import qualified Hikaru.Memory.Correction.Render as Correction
+import qualified Hikaru.Memory.Ami as Ami
 import qualified Hikaru.Memory.Fade as Fade
 import qualified Hikaru.Memory.Validation as Validation
-import Hikaru.Memory.Validation (yuugaoGrown)
+import Hikaru.Memory.Validation (yuugaoGrown,yuugaoAmi,yuugaoVisible)
+import qualified Hikaru.Memory.Correction.Visible as Visible
 import Hikaru.Fuutou.Core
 import Hikaru.Fuutou.Progress
 import Hikaru.Fuutou.Record
 import Hikaru.Fuutou.Text (usage)
 import Hikaru.Store.Coordinator (storeDay)
-import Hikaru.Store.Edit (openRecord,reopenRecord,closeRecordWithNotice,appendRecord)
+import Hikaru.Store.Edit (EditEnv(..),openRecord,reopenRecord,closeRecordWithNotice,appendRecord)
 import Hikaru.Store.Sealed (readSealed)
 import Hikaru.Store.Work (workDir)
 import System.Directory (removeFile)
@@ -31,6 +33,7 @@ commandMisekechi env args=do
   doc<-Validation.readYuugao (T.unpack text)
   let rest=[value|(previous,value)<-zip args(drop 1 args),value/="--page",previous/="--page"]
   body<-case rest of
+    "--terasu":names->either stopEdit pure (Visible.terasu doc names)
     rid:_->case Correction.expand doc(rid)of
       Nothing->stopEdit(concat["その番号の直しはありません: ",rid,"（一覧は `.tools/bin/fuutou misekechi`）"])
       Just rendered->pure(rendered)
@@ -43,14 +46,47 @@ commandMisekechi env args=do
   page<-pageArg args(Just 1)
   showPageText env (T.pack body) (maybe 1 id page)
 
+foldedYuugao :: SealEnv -> IO (Ami.Yuugao,Ami.Ami)
+foldedYuugao env=do
+  target<-recordPath(sealRecords env)Yuugao
+  text<-readOrNew(sealRecords env)target
+  doc<-Validation.readYuugao (T.unpack text)
+  (folded,_,_)<-Validation.requireCorrection(Correction.fold doc)
+  shown<-Validation.readYuugao folded
+  pure(shown,Ami.readAmi shown)
+
+commandKomoku :: SealEnv -> [String] -> IO ()
+commandKomoku env args=do
+  (doc,ami)<-foldedYuugao env
+  let names=[value|(previous,value)<-zip args(drop 1 args),value/="--page",previous/="--page"]
+      items=Ami.komokus ami
+      line item=concat["  ・",Ami.komokuName item,if null(Ami.komokuHitokoto item) then "" else concat["：",Ami.komokuHitokoto item]]
+  when(null names)(stopEdit usage)
+  blocks<-forM names$ \name->case Ami.target ami name of
+    Ami.Target number->pure(Ami.shown doc ami number)
+    Ami.NoTarget->stopEdit(concat["その名前の項目はありません: ",name,"（標題か別名で。言葉から探すなら python3 .tools/omoide.py --all 語）"])
+    Ami.SharedAlias numbers->pure(intercalate "\n"(concat["「",name,"」は、",show(length numbers)," つの項目の別名です（読むほうを、標題で）："]
+      :[line(items!!number)|number<-numbers]))
+    Ami.SameTitle numbers->pure(intercalate "\n\n"(concat["「",name,"」という標題の項目が ",show(length numbers)," つあります（名前では読み分けられない。全部出す。夕顔で、標題を別々にする）："]
+      :[Ami.shown doc ami number|number<-numbers]))
+  page<-pageArg args(Just 1)
+  showPageText env (T.pack(intercalate "\n\n" blocks)) (maybe 1 id page)
+
+commandAmi :: SealEnv -> [String] -> IO ()
+commandAmi env args=do
+  (_,ami)<-foldedYuugao env
+  page<-pageArg args(Just 1)
+  showPageText env (T.pack(Ami.survey ami)) (maybe 1 id page)
+
 runArguments :: SealEnv -> [PyString] -> IO ()
 runArguments env = runTextArguments env . map pyStringToChars
 
 runTextArguments :: SealEnv -> [String] -> IO ()
 runTextArguments env original=do
   let force="--force" `elem` original
-      args=filter(/="--force")original
-      edit=editEnvironment env
+      langOK="--lang-ok" `elem` original   -- close だけに届く（Entry）。言い方の検査を、その一回だけ越える
+      args=filter(`notElem`["--force","--lang-ok"])original
+      edit=(if langOK then (\e->e{editLanguage=(\_ _ _->pure Nothing)}) else id)(editEnvironment env)
       withName action=need args 2 >> resolve(sealRecords env)(args!!1) >>= action(args!!1)
   case args of
     []->say env usage
@@ -77,6 +113,8 @@ runTextArguments env original=do
       "status"->commandStatus env
       "done"->need args 2 >> commandDone env(args!!1)(drop 2 args)
       "misekechi"->commandMisekechi env args
+      "komoku"->commandKomoku env args
+      "ami"->commandAmi env args
       "judgments"->do   -- 判を JSON で（こより＝記憶の流れの目録が読む）。読むだけ
         withName(\_ target->readOrNew(sealRecords env)target >>= sayText env . judgmentsJson)
       "clean"->do
@@ -100,7 +138,9 @@ runTextArguments env original=do
     need args n=when(length args<n)(stopEdit usage)
     growthNotice name old new
       | name/="yuugao"=[]
-      | otherwise=case yuugaoGrown old new of
-          []->[]
-          notices->map pyStringFromChars [concat["夕顔で、長くなった項目（封はしました。知らせるだけ。書き直せるなら、もう一度 open yuugao → close yuugao で）：\n",
-                         intercalate "\n"(map(\line->concat["  ・",pyStringToChars line])notices)]]
+      | otherwise=concat
+          [listed "夕顔で、長くなった項目（封はしました。知らせるだけ。書き直せるなら、もう一度 open yuugao → close yuugao で）：\n"(yuugaoGrown old new)
+          ,listed "夕顔の網で、今回新しく出てきたこと（封はしました。知らせるだけ。同じ言葉が別のものを指していることも多いので、読んで決める。全部は fuutou ami）：\n"(yuugaoAmi old new)
+          ,listed "夕顔で、直したことが開場の説明で見えるかを照らすところ（封はしました。知らせるだけ。文字で探しただけなので、同じことを別の言い方で書いていれば、それでよい。書き方は夕顔の冒頭の「みせけち」の決まりに）：\n"(yuugaoVisible old new)]
+    listed _ []=[]
+    listed heading notices=map pyStringFromChars [concat[heading,intercalate "\n"(map(\line->concat["  ・",pyStringToChars line])notices)]]

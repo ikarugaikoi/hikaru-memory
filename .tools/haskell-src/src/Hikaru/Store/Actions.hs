@@ -19,6 +19,7 @@ data Action progress
   = Backup FilePath
   | WriteRecord FilePath Sealed
   | WriteWork WorkFile Plain
+  | CreateWork WorkFile Plain  -- ^ only as a new file; stops if the name is taken
   | RemoveWork WorkFile
   | RemoveSource FilePath
   | SaveProgress progress

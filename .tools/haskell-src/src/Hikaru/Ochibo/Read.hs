@@ -5,15 +5,17 @@ module Hikaru.Ochibo.Read
   ( CollectReadEnv(..), CollectedMessage, Closure, closureMessages, closureOpen, closureWaiting, closureCutoff
   , collectedMessage, collectedOrder, collectedHidden, collectedClosed
   , SessionRow, Session, sessionRows, sessionOpen, parseSession, mergeSessions
-  , excludeRanges, readSession, loadAll, chunks, markClosed, saveable, archived, lastRaw
+  , excludeRanges, excludedPictures, withholdPictures, readSession, loadAll, chunks, markClosed, saveable, archived, lastRaw
   , messageKey, gap, parseCollectTimestamp, requireCollectTime, globNames, globLogs, sortMessages
   ) where
 
+import Data.Char (isDigit)
 import Data.List (sort, sortOn, isSuffixOf)
 import Data.List.NonEmpty (NonEmpty(..))
 import qualified Data.List.NonEmpty as NE
 import qualified Data.IntMap.Strict as IM
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -21,6 +23,8 @@ import Data.Time
 import System.Directory (listDirectory)
 import System.FilePath ((</>))
 import System.IO.Error (catchIOError, isDoesNotExistError)
+import System.Posix.Files (getSymbolicLinkStatus, isSymbolicLink)
+import Control.Monad (when)
 import Hikaru.Conversation.Input (RowError(..), timestamp, archiveSpace, stripArchive)
 import Hikaru.Conversation.Hidden
 import Hikaru.Conversation.Line
@@ -35,6 +39,7 @@ data CollectReadEnv = CollectReadEnv
   , collectExcludePath :: !FilePath
   , collectLastPath :: !FilePath
   , collectProjectIdentity :: !Text
+  , collectPictureExcludePath :: !FilePath
   }
 
 data CollectedMessage = CollectedMessage
@@ -75,16 +80,61 @@ stamp = utteranceTime . collectedMessage
 
 excludeRanges :: CollectReadEnv -> IO [TimeRange]
 excludeRanges env = do
+  link <- (isSymbolicLink <$> getSymbolicLinkStatus (collectExcludePath env)) `catchIOError` \err ->
+    if isDoesNotExistError err then pure False else ioError err
+  when link $ ioError (userError ".exclude がリンクになっています。ふつうのファイルに戻すまで、保存しません")
   text <- readTextUniversal (collectExcludePath env) `catchIOError` \err ->
     if isDoesNotExistError err then pure "" else ioError err
-  concat <$> traverse parse (splitLines text)
+  requireCollectTime (concat <$> traverse parse (zip [1 :: Int ..] (splitLines text)))
   where
-    parse line = case filter (not . T.null) (T.split archiveSpace line) of
+    parse (n,line) = case filter (not . T.null) (T.split archiveSpace line) of
+      [] -> Right []
+      first:_ | "#" `T.isPrefixOf` first -> Right []
       [a,b] -> do
-        start <- parseCollectTimestamp a
-        end <- if b == "-" then pure Nothing else Just <$> parseCollectTimestamp b
-        pure [(start,end)]
-      _ -> pure []
+        start <- at n a
+        end <- if b == "-" then Right Nothing else Just <$> at n b
+        if maybe False (< start) end then Left (problem n "終わりが始まりより前") else Right [(start,end)]
+      _ -> Left (problem n "「始まり 終わり」の二つではない")
+    at n raw = maybe (Left (problem n "時刻の形が違う")) Right (excludeTime raw)
+    problem n why = ".exclude の " <> T.pack (show n) <> " 行目：" <> why
+
+excludeTime :: Text -> Maybe UTCTime
+excludeTime raw = case T.unpack raw of
+  y1:y2:y3:y4:'-':m1:m2:'-':d1:d2:'T':h1:h2:':':i1:i2:':':s1:s2:rest
+    | all isDigit [y1,y2,y3,y4,m1,m2,d1,d2,h1,h2,i1,i2,s2], [y1,y2,y3,y4] /= "0000"
+    , s1 `elem` ['0'..'5'], zone (afterFraction rest) -> either (const Nothing) Just (timestamp raw)
+  _ -> Nothing
+  where
+    afterFraction ('.':more) = case span isDigit more of
+      (digits,after) | not (null digits), length digits <= 6 -> Just after
+      _ -> Nothing
+    afterFraction more = Just more
+    zone (Just "Z") = True
+    zone (Just [sign,a,b,':',c,d]) = offset sign a b c d
+    zone (Just [sign,a,b,c,d]) = offset sign a b c d
+    zone _ = False
+    offset sign a b c d = sign `elem` ("+-" :: String)
+      && ((a `elem` ("01" :: String) && isDigit b) || (a == '2' && b `elem` ['0'..'3']))
+      && c `elem` ['0'..'5'] && isDigit d
+
+excludedPictures :: CollectReadEnv -> IO (S.Set Text)
+excludedPictures env = do
+  text <- readTextUniversal (collectPictureExcludePath env) `catchIOError` \err ->
+    if isDoesNotExistError err then pure "" else ioError err
+  pure (S.fromList [uuid | line <- splitLines text
+                         , uuid:_ <- [filter (not . T.null) (T.split archiveSpace line)]
+                         , not ("#" `T.isPrefixOf` uuid)])
+
+withholdPictures :: S.Set Text -> CollectedMessage -> CollectedMessage
+withholdPictures withheld row = case utteranceUUID m of
+  Just uuid | uuid `S.member` withheld, not (null pictures) ->
+    row {rowMessage = m {utteranceText = marked, utterancePictures = []}}
+  _ -> row
+  where
+    m = rowMessage row
+    pictures = utterancePictures m
+    body = stripArchive (foldl' (\text p -> T.replace ("【画像: " <> pictureName p <> "】") "" text) (utteranceText m) pictures)
+    marked = stripArchive (body <> "\n\n【画像" <> T.pack (show (length pictures)) <> "枚（記録に残っていない）】")
 
 -- IO and pure reads share the byte framing in Choubo.JsonLine.
 data Reading = Reading Int Bool [(Int,Utterance)]
@@ -105,6 +155,7 @@ stepSession identity (Reading n seen rows) line =
           else if utteranceTyped message && not seen && speechIsTask (Typed (utteranceText message))
             then Right Task
             else Right (More (Reading (n+1) (seen || utteranceTyped message) ((n,message):rows)))
+        Right Scheduled | not seen -> Right Task
         Right _ -> next
   in handle (parseLine identity body)
 
@@ -169,8 +220,10 @@ globLogs root = do
 loadAll :: CollectReadEnv -> IO ([CollectedMessage],Int)
 loadAll env = do
   ranges <- excludeRanges env
+  withheld <- excludedPictures env
   files <- globLogs (collectLogsRoot env)
-  mergeSessions <$> traverse (\path -> readSession env path ranges) files
+  (rows,opened) <- mergeSessions <$> traverse (\path -> readSession env path ranges) files
+  pure (map (withholdPictures withheld) rows,opened)
 
 mergeSessions :: [Session] -> ([CollectedMessage],Int)
 mergeSessions sessions =

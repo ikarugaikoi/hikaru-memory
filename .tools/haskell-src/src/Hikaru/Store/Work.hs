@@ -3,16 +3,18 @@
 -- Separate invocations resolve the same conversation-scoped directory.
 module Hikaru.Store.Work
   ( WorkEnv(..), workDir, stem
-  , WorkFile, WorkPart(..), workFile, workFilePath, readPlainFile
+  , WorkFile, WorkPart(..), workFile, workFilePath, mineCopies, readPlainFile
   , loadAsked, saveAsked ) where
 
-import Data.List (isPrefixOf)
+import Data.Char (isDigit)
+import Data.List (isPrefixOf, sortOn, stripPrefix)
+import Data.Maybe (mapMaybe)
 import Hikaru.Compat.Exception (fromPython)
 import Hikaru.Compat.Json (Value(Null), pyStringToText)
 import Hikaru.Compat.FileSystem (pathExists)
 import Hikaru.Store.Coordinator (readJson,writeJson,readUtf8)
 import Hikaru.Sealed (Plain(..))
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (createDirectoryIfMissing, listDirectory)
 import System.FilePath ((</>),takeDirectory,normalise)
 import System.IO.Error (catchIOError, isDoesNotExistError)
 import System.Posix.Files (setFileMode)
@@ -51,16 +53,35 @@ stem name
 -- Only paths resolved in the configured work directory can be written as
 -- plaintext by the action interpreter. The constructor is intentionally hidden.
 data WorkFile = WorkFile FilePath
-data WorkPart = Draft | FingerprintFile | Base | Mine
+-- MineCopy n (n >= 2) is a further version kept by a repeated reopen,
+-- beside the .mine.md that an earlier reopen kept.
+data WorkPart = Draft | FingerprintFile | Base | Mine | MineCopy Int
 workFile :: WorkEnv -> String -> WorkPart -> IO WorkFile
 workFile env name part = do
   directory <- workDir env
-  let suffix = case part of
-        Draft -> ".md"
-        FingerprintFile -> ".sha1"
-        Base -> ".base.md"
-        Mine -> ".mine.md"
-  pure (WorkFile (directory </> (stem name ++ suffix)))
+  pure (WorkFile (directory </> partName name part))
+
+partName :: String -> WorkPart -> FilePath
+partName name part = stem name ++ case part of
+  Draft -> ".md"
+  FingerprintFile -> ".sha1"
+  Base -> ".base.md"
+  Mine -> ".mine.md"
+  MineCopy n -> ".mine." ++ show n ++ ".md"
+
+-- | The MineCopy files present for this name, in number order. Only names
+-- that MineCopy itself produces are taken.
+mineCopies :: WorkEnv -> String -> IO [(Int, WorkFile)]
+mineCopies env name = do
+  directory <- workDir env
+  entries <- listDirectory directory
+  let copy entry = do
+        rest <- stripPrefix (stem name ++ ".mine.") entry
+        let (digits, _) = span isDigit rest
+            n = read digits
+        if not (null digits) && n >= 2 && partName name (MineCopy n) == entry
+          then Just (n, WorkFile (directory </> entry)) else Nothing
+  pure (sortOn fst (mapMaybe copy entries))
 workFilePath :: WorkFile -> FilePath
 workFilePath (WorkFile path) = path
 

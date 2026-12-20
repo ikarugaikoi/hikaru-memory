@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Candidate retrieval, entity timelines and structured footprint queries."""
+
+
 import argparse
 import json
 import math
@@ -9,7 +10,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # ひかるの中に __pycache__ を作らない
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _hk  # noqa: E402
 import _embed  # noqa: E402
@@ -19,12 +20,12 @@ from _tool_data import parse_json, read_protected_json, read_protected_text, run
 
 VERSION = "taguri-v1"
 HALF_LIFE_DAYS = 30.0
-MIN_QUERY = 4          # 句読点と空白を除いて、これより短い発話は探さない
-SEM_TIMEOUT = 1.5      # 常駐に問いを埋め込んでもらうのを待つ上限（秒）
-T_SEM, SEM_OFFER, SEM_CEIL = 0.60, 0.70, 0.85   # 意味の側：門、届ける線、天井（bge-m3 のコサイン）
-T_LEX, LEX_OFFER, LEX_CEIL = 2.0, 3.5, 6.0      # 字の側：門、届ける線（字だけのとき）、天井（2-gram あたりの BM25）
+MIN_QUERY = 4
+SEM_TIMEOUT = 1.5
+T_SEM, SEM_OFFER, SEM_CEIL = 0.60, 0.70, 0.85
+T_LEX, LEX_OFFER, LEX_CEIL = 2.0, 3.5, 6.0
 KINDS = ("utterance", "judgment", "footprint", "strobe")
-SNIP = 120             # 届ける一行の長さ
+SNIP = 120
 PUNCT = re.compile(r"[\s　、。，．,.!！?？…~〜「」『』（）()【】\[\]・:：;；\"'“”‘’ー-]+")
 
 
@@ -33,10 +34,8 @@ def thresholds():
             "lex": T_LEX, "lex_offer": LEX_OFFER}
 
 
-# ---------- 中身 ----------
-
 def lexical_texts(entries):
-    """字の側で見る中身。sha → 文。原文の断片とストロボの項目と足跡（どれも封を開けるだけで速い）。判は入れない。"""
+
     out = {}
     for _, i, cs in omoide.collect():
         out[_embed.sha(cs[i])] = cs[i]
@@ -48,14 +47,16 @@ def lexical_texts(entries):
 
 
 def pool(entries, before_day=None):
-    """候補になる行。before_day（YYYY-MM-DD）があれば、それより前の日のものだけ（さかのぼりで、その時点に無かったものを除く）。"""
+
     return [e for e in entries if e["kind"] in KINDS and e.get("scene") != "alone"
             and (before_day is None or (e["day"] or "9999") < before_day)]
 
 
 def query_vector(text, timeout=SEM_TIMEOUT):
-    """常駐に問いを埋め込んでもらう。期限までに答えなければ None（頼んだ分は取り消さず、常駐はそのまま起きていく）。
-    常駐がいない・古い版なら、裏で起こして None。ここでは待たない。"""
+
+
+    if not _embed.USE_SERVER:
+        return None
     name = _embed.DEFAULT_MODEL
     q_prefix = _embed.MODELS[name][1]
     req = {"op": "encode", "model": name, "device": _embed.DEFAULT_DEVICE, "stamp": _embed.CODE_STAMP, "texts": [q_prefix + text]}
@@ -79,7 +80,7 @@ def _wake():
 
 
 def lexical_raw(texts_by_sha, shas, query):
-    """字の側の素の点：BM25（omoide と同じ式。統計は渡した断片から）を、問いの 2-gram の数で割る。"""
+
     docs = [(None, 0, [texts_by_sha.get(s, "")]) for s in shas]
     raw = omoide.lexical_scores(docs, [query])
     n = max(1, len(set(omoide.bigrams(query))))
@@ -87,10 +88,10 @@ def lexical_raw(texts_by_sha, shas, query):
 
 
 def snippet(e, query, texts_by_sha, window=-1, core=True):
-    """届ける一行。字が当たっていればそのあたり、なければ意味でいちばん近いウィンドウのあたり。
-    原文の断片は見出しの行（だれ・時刻）を除く。判は、その日の判を核から取り直す。"""
+
+
     text = texts_by_sha.get(e["sha"])
-    if text is None and e["kind"] == "judgment" and core:   # core=False（見張りから）なら、核を待たない
+    if text is None and e["kind"] == "judgment" and core:
         text = _koyori.texts_for([e]).get(e["sha"])
     if not text:
         return None
@@ -105,7 +106,7 @@ def snippet(e, query, texts_by_sha, window=-1, core=True):
 
 
 def where(e):
-    """出どころの一言：fuutou.py の名前と、時刻か行かコマ。"""
+
     name = omoide.name_of(e["file"]) or ("michikusa:" + e["day"] if e["kind"] == "footprint" else e["file"])
     if e["kind"] == "judgment":
         return f"{name} {e['line']} 行め"
@@ -116,17 +117,10 @@ def where(e):
     return f"{name} 断片 {e['i']}"
 
 
-# ---------- たぐる ----------
-
 def taguri(query, now=None, before_day=None, qvec=None, use_sem=True, catalog=None, texts=None, probe=None, core=True):
-    """発話から、届ける断片があるかを見る。返り値は offer / withhold / unavailable の dict。
-    さかのぼりのときは before_day・qvec・catalog・texts を渡す（その時点の候補と、先に作った問いのベクトル）。
-    probe（sha）を渡すと、その断片が同じ計算の中でどう扱われたかを result["probe"] に入れる（さかのぼりで答えを見るため）。
 
-    候補ごとに、その候補で実際に使える側だけで見る：字の側は中身があるとき、意味の側は問いのベクトルと
-    その候補のベクトルが両方あるとき。どちらかの側で門を通れば「通った」。届けてよいのは、使える側のどれかが
-    届ける線を越えたもの（意味は SEM_OFFER、字は LEX_OFFER）。通ったものを並べて、上から順に
-    届けてよいものを探し、原文の一行が取れた最初の一つを届ける（取れなければ次へ。取れなかった数も記す）。"""
+
+
     now = now or datetime.now(_hk.JST)
     if len(PUNCT.sub("", query or "")) < MIN_QUERY:
         return {"kind": "withhold", "checked": {"why": "too_short", "scope": "none", "top": None,
@@ -140,7 +134,7 @@ def taguri(query, now=None, before_day=None, qvec=None, use_sem=True, catalog=No
                                                 "thresholds": thresholds(), "n_pool": 0}}
     shas = [e["sha"] for e in cands]
     have_text = [s in texts for s in shas]
-    lex_all = lexical_raw(texts, shas, query)          # 統計は、この回の候補ぜんぶから（さかのぼりの答えも、同じ数を使う）
+    lex_all = lexical_raw(texts, shas, query)
     if use_sem and qvec is None:
         qvec = query_vector(query)
     sem, win = [None] * len(cands), None
@@ -178,7 +172,7 @@ def taguri(query, now=None, before_day=None, qvec=None, use_sem=True, catalog=No
     passed = sorted((r for r in rows if r["passed"]), key=lambda r: -r["total"])
     sems = sorted((r["m"] for r in rows if r["m"] is not None), reverse=True)
     diag = {"sem_top": round(sems[0], 4) if sems else None,
-            "sem_gap10": round(sems[0] - sems[9], 4) if len(sems) >= 10 else None}   # 診断だけ。門には使わない
+            "sem_gap10": round(sems[0] - sems[9], 4) if len(sems) >= 10 else None}
     base = {"scope": scope, "thresholds": thresholds(), "n_pool": len(cands), "n_passed": len(passed), "diag": diag}
     result = None
     if not passed:
@@ -211,7 +205,7 @@ def taguri(query, now=None, before_day=None, qvec=None, use_sem=True, catalog=No
 
 
 def check(result):
-    """返り値の形を確かめる。おかしければ ValueError。"""
+
     kind = result.get("kind")
     if kind == "offer":
         if not result.get("candidates"):
@@ -237,21 +231,19 @@ def check(result):
     return result
 
 
-# ---------- さかのぼり ----------
-
 def replay(sample_ordinary=300):
-    """過去の会話で、わたしが前の日のユーザーの言葉を「」で引いた時刻（しるしの生データの quotes）を答えにして、
-    その直前のユーザーの発話からたぐる。点と件数だけ出す。"""
+
+
     import random
     cat = _koyori.load()
     es = cat["entries"]
     texts = lexical_texts(pool(es))
     utt = [e for e in es if e["kind"] == "utterance" and e["at"]]
     by_at = {(e["sid"], e["at"]): e for e in utt}
-    fumi = sorted((e for e in utt if e["who"] == "ふ" and e["scene"] == "with_user"), key=lambda e: e["at"])
-    fumi_by_sid = {}
-    for e in fumi:
-        fumi_by_sid.setdefault(e["sid"], []).append(e)
+    human = sorted((e for e in utt if e["who"] == "ふ" and e["scene"] == "with_user"), key=lambda e: e["at"])
+    human_by_sid = {}
+    for e in human:
+        human_by_sid.setdefault(e["sid"], []).append(e)
     events = []
     for p in sorted(_hk.AN.glob("*.mark.json.b64")):
         for h in read_protected_json(p):
@@ -260,14 +252,14 @@ def replay(sample_ordinary=300):
                     continue
                 t, hit = datetime.fromisoformat(q["t"]), datetime.fromisoformat(q["hit"])
                 if _hk.hikaru_day(hit) >= _hk.hikaru_day(t):
-                    continue   # その日のうちの言葉は、まだ手もとにある
-                answer = next((e for e in fumi if e["at"] == q["hit"]), None)
-                prior = [e for e in fumi_by_sid.get(h["sid"], ()) if datetime.fromisoformat(e["at"]) < t]
+                    continue
+                answer = next((e for e in human if e["at"] == q["hit"]), None)
+                prior = [e for e in human_by_sid.get(h["sid"], ()) if datetime.fromisoformat(e["at"]) < t]
                 if not answer or not prior or t - datetime.fromisoformat(prior[-1]["at"]) > timedelta(minutes=30):
-                    continue   # 答えの断片がない、直前のユーザーの発話がない（朝の仕事の報告など）
+                    continue
                 events.append((prior[-1], answer, t))
     rnd = random.Random(20261028)
-    ordinary = rnd.sample(fumi, min(sample_ordinary, len(fumi)))
+    ordinary = rnd.sample(human, min(sample_ordinary, len(human)))
     queries = [texts.get(e["sha"], "").split("\n", 1)[-1] for e, _, _ in events] + \
               [texts.get(e["sha"], "").split("\n", 1)[-1] for e in ordinary]
     emb = _embed.Embedder()
@@ -284,7 +276,7 @@ def replay(sample_ordinary=300):
     for n, (trig, answer, t) in enumerate(events):
         r = run(queries[n], vecs[n], t, probe=answer["sha"])
         check(r)
-        probes.append(r.get("probe") or {})     # 答えの断片の点と順位は、同じ計算の中から取る（別に数え直さない）
+        probes.append(r.get("probe") or {})
         if r["kind"] == "offer" and r["candidates"][0]["sha"] == answer["sha"]:
             hit_offer += 1
         if ((r.get("checked") or {}).get("top") or {}).get("sha") == answer["sha"]:
@@ -319,38 +311,32 @@ def replay(sample_ordinary=300):
             "ans_sem": ans_sem, "ans_lex": ans_lex}
 
 
-
-# ---------- 時間線：夕顔の項目の、前のところ ----------
-
-TIMELINE_VERSION = "timeline-v1"
-RECENT = 6             # 「いま話している」とみなす、直前の発話の数
+TIMELINE_VERSION = "timeline-v2"
+RECENT = 6
 
 
 def things_in(text, table, day=None):
-    """text に出てくる夕顔の項目 → 当たった別名の列。day を渡すと、その日より前から夕顔にある項目だけ
-    （さかのぼり用。いまの夕顔で過去を引き直すので、その日に本当にあった別名と同じとは限らない）。"""
-    out = {}
+
+
+
+    spans = []
     for name, v in (table or {}).items():
         if day is not None and not (v.get("since") and v["since"] < day):
             continue
-        hit = [a for a in v.get("aliases", ()) if _koyori.alias_pattern(a).search(text or "")]
-        if hit:
-            out[name] = hit
-    return out
+        for use, aliases in ((True, v.get("aliases", ())), (False, v.get("dropped", ()))):
+            for a in aliases:
+                spans += [(m.start(), m.end(), name, a, use) for m in _koyori.alias_pattern(a).finditer(text or "")]
+    out = {}
+    for _, _, name, a, use in _koyori.outermost(spans):
+        if use and a not in out.setdefault(name, []):
+            out[name].append(a)
+    return {n: a for n, a in out.items() if a}
 
 
 def timeline(query, recent=(), cutoff=None, now=None, catalog=None, texts=None, replay=False):
-    """発話に出てきた夕顔の項目について、前に出てきたところを一つ探す。返り値は offer / withhold / unavailable。
-    - 項目が出てこなければ withhold（no_thing）。直前 RECENT 発話（recent）にもう出ていれば、いま話している最中なので
-      withhold（in_talk）。
-    - 残った項目ごとに、その項目のついた原文の断片（ユーザーと話していたひとときのもの）のうち、cutoff より前のものを集める。
-      cutoff は、渡された直前の発話のいちばん早い時刻（なければ now）。いま続いている会話は原文にまだ入っていないので、
-      見えるのは保存された記録の中だけ。
-    - 項目がいくつかあれば、記録の中で出てくる回数がいちばん少ない（いちばん特定の）ものを選ぶ。
-    - 断片は、発話に出てきたのと同じ別名が入っているものだけ。その項目のいちばん新しいひとときの中から、
-      問いと字がいちばん重なる断片を一つ（同じなら新しいほう）。
-    これは「前にこの言葉が出てきた」を出すだけで、同じ人や物のことかどうかも、一緒に過ごしたことかどうかも、決めない。
-    使うかどうかは、読んだわたしが決める。"""
+
+
+
     now = now or datetime.now(_hk.JST)
     cat = _koyori.load() if catalog is None else catalog
     table = cat["things"]
@@ -380,7 +366,7 @@ def timeline(query, recent=(), cutoff=None, now=None, catalog=None, texts=None, 
             continue
         for n in e.get("things", ()):
             if n in fresh and any(_koyori.alias_pattern(x).search(_koyori.body_of(texts_all.get(e["sha"], ""))) for x in fresh[n]):
-                frags.setdefault(n, []).append((t, e))   # 発話に出てきたのと同じ別名が入っている断片だけ
+                frags.setdefault(n, []).append((t, e))
     fresh = {n: a for n, a in fresh.items() if n in frags}
     if not fresh:
         return {"kind": "withhold", "checked": {**ck, "why": "no_past"}}
@@ -397,7 +383,7 @@ def timeline(query, recent=(), cutoff=None, now=None, catalog=None, texts=None, 
     t, e = max(zip(pick, score), key=lambda x: (x[1], x[0][0]))[0]
     body = _koyori.body_of(texts.get(e["sha"], ""))
     alias, hit = next((a, m) for a in fresh[name] if (m := _koyori.alias_pattern(a).search(body)))
-    line = omoide.clip(body, SNIP, hit.start(), (hit.end() - hit.start()) // 2).replace("\n", " ").strip()   # 別名の当たったところを真ん中に
+    line = omoide.clip(body, SNIP, hit.start(), (hit.end() - hit.start()) // 2).replace("\n", " ").strip()
     if not line:
         return {"kind": "withhold", "checked": {**ck, "why": "no_text", "thing": name}}
     c = {"sha": e["sha"], "kind": e["kind"], "day": e["day"], "at": e.get("at"), "who": e.get("who"),
@@ -406,21 +392,74 @@ def timeline(query, recent=(), cutoff=None, now=None, catalog=None, texts=None, 
             "checked": {**ck, "why": "offered", "thing": name, "n_past": len(frags[name]), "n_in_group": len(pick)}}
 
 
-# ---------- 足跡を条件で（41 号） ----------
+KOMOKU_VERSION = "komoku-v2"
+
+
+COMMON_WORDS = {"daily", "common_and_spread"}
+NOT_TRIGGER = COMMON_WORDS | {"tegakari", "inside_longer"}
+
+
+def komoku_aliases(cat):
+
+
+
+    why = (cat.get("things_report") or {}).get("why") or {}
+    out = {}
+    for name, v in cat["things"].items():
+        rows = [(a, []) for a in v.get("aliases", ())] + [(a, sorted(why.get(a, ()))) for a in v.get("dropped", ())]
+        if (name.lower() not in {a.lower() for a, _ in rows} and len(name) >= 2
+                and not re.fullmatch(r"[\u3040-\u309f]{1,2}", name)):
+            rows.append((name, sorted(why.get(name, ()))))
+        out[name] = rows
+    return out
+
+
+def komoku(query, recent=(), catalog=None):
+
+
+
+    cat = _koyori.load() if catalog is None else catalog
+    table = komoku_aliases(cat)
+
+    def hits(text):
+        out = []
+        for name, aliases in table.items():
+            for a, why in aliases:
+                pattern, pos = _koyori.alias_pattern(a), 0
+                while (m := pattern.search(text or "", pos)):
+                    out.append((m.start(), m.end(), name, a, tuple(why)))
+                    pos = m.start() + 1
+        keep = set(_koyori.outermost(out))
+        return sorted(x if x in keep else (*x[:4], x[4] + ("inside_longer",)) for x in out)
+    found = hits(query)
+    if not found:
+        return {"kind": "none", "version": KOMOKU_VERSION}
+    talking = {name for _, _, name, _, why in hits("\n".join(recent)) if not NOT_TRIGGER & set(why)}
+    order = {name: i for i, name in enumerate(table)}
+    places = []
+    for start, end, name, alias, why in found:
+        if places and start < places[-1]["end"]:
+            places[-1]["end"] = max(places[-1]["end"], end)
+        else:
+            places.append({"start": start, "end": end, "things": {}})
+        places[-1]["things"].setdefault(name, {})[alias] = list(why)
+    groups = []
+    for p in places:
+        cands = []
+        for n, by in sorted(p["things"].items(), key=lambda x: order[x[0]]):
+            common = all(NOT_TRIGGER & set(why) for why in by.values())
+            cands.append({"thing": n, "by": [{"alias": a, "dropped": why} for a, why in sorted(by.items())],
+                          "in_talk": n in talking, "common": common, "deliver": not common and n not in talking})
+        groups.append({"text": query[p["start"]:p["end"]], "start": p["start"], "end": p["end"],
+                       "kind": "one" if len(cands) == 1 else "choose", "candidates": cands,
+                       "would_deliver": any(c["deliver"] for c in cands)})
+    return {"kind": "found", "version": KOMOKU_VERSION, "groups": groups}
+
 
 def footprints(since=None, until=None, where=None, material=None, opened=None, prefer=None):
-    """自分の時間の足跡を、条件で引く（41 号）。日は HouseDay（朝 5 時切り、YYYY-MM-DD）。since・until を省くと全部の日。
-    where は "home" か、外にいたところの名前（「研究室」など、部分一致）。material は材料の名前（部分一致）。
-    opened は進み具合（finished、read_body、glanced、not_reached、worked のどれか。そのコマのどれかの行に合えばよい）。
-    みちくさの一節（①）が一コマ一件で、構造化の記録（②、10/28 13:25 から）があれば、そのコマの行を添える。
-    - 明示された条件（since・until・where・material・opened）で絞る。prefer（{"where": …, "material": …, "opened": …}）は、
-      聞き手が言ったのではなく、わたしが推し量った条件で、絞らずに、合うものを前に並べるだけ。
-    - ②がないコマは、where・opened では「記録なし」として外し（数えて explain.unknown に書く）、material は①の本文で探す。
-      記録がないのは、そこにいなかった、読まなかった、ということではない。②はあるのに聞かれた材料の行がないコマは、
-      「記録なし」ではなく、そのコマではその材料を読んでいないので、explain.absent_material に別に数える。
-    - 明示された条件で一件もなければ、日の範囲はそのままにして、where、opened、material の順に一つずつ外して引き直す。
-      それで見つかったものには maybe を付け、explain の relaxed に外した条件を書く（「たぶんこの回」で、「聞かれたその回」とは言えない）。
-    並びは日付と時刻の順（prefer があれば、合う数の多いものが前）。いま進んでいるコマは、終わるまでここには出ない。"""
+
+
+
     rows = {}
     for p in sorted(_koyori.MICHIKUSA.glob("*.footprints.jsonl.b64")):
         text = read_protected_text(p)
@@ -428,7 +467,7 @@ def footprints(since=None, until=None, where=None, material=None, opened=None, p
             r = parse_json(line, f"{p}:{number}")
             m = re.match(r"run-(\d+)-", str(r.get("step") or ""))
             if m:
-                rows.setdefault(int(m[1]), {})[r.get("step")] = r   # 同じ step は一つに
+                rows.setdefault(int(m[1]), {})[r.get("step")] = r
     def place(r):
         w = r.get("where")
         return "home" if w == "home" else (w.get("away") if isinstance(w, dict) else None)
@@ -442,14 +481,14 @@ def footprints(since=None, until=None, where=None, material=None, opened=None, p
         komas.append((day, koma, hh, mm, text, list(rows.get(int(m[1]), {}).values()) if m else []))
 
     def fits(k, cond, val, mat=None):
-        """そのコマが条件に合うか。True／False、②がなくて分からなければ None。
-        mat（材料の条件）があるとき、進み具合はその材料の行の中だけで見る（ほかの材料の「読み終えた」を借りない）。"""
+
+
         text, rs = k[4], k[5]
         if cond == "opened" and mat is not None:
             rs = [r for r in rs if mat in str(r.get("material") or "") or mat in str(r.get("origin") or "")]
             if k[5] and not rs:
-                return False   # ②はあるが、その材料の行がない：記録不明ではなく、そのコマではその材料を読んでいない
-        if cond in ("where", "opened"):   # 合う行があれば True。なければ、書かれていない行が一つでもあれば None。全部はっきり違えば False
+                return False
+        if cond in ("where", "opened"):
             vals = [place(r) if cond == "where" else (r.get("visit") or {}).get("opened") for r in rs]
             if any(w is not None and (w == val or (cond == "where" and val != "home" and val in w)) for w in vals):
                 return True
@@ -464,24 +503,24 @@ def footprints(since=None, until=None, where=None, material=None, opened=None, p
 
     asked = {c: v for c, v in (("where", where), ("material", material), ("opened", opened)) if v is not None}
     pref = {c: v for c, v in (prefer or {}).items() if v is not None}
-    unknown = {}   # 範囲のコマのうち、②がない（または②に書かれていない）ために分からなかった数（条件ごとに、一コマ一回）
-    absent = 0     # ②はあるが、聞かれた材料の行がなかったコマの数（そのコマではその材料を読んでいない）
+    unknown = {}
+    absent = 0
     for k in komas:
-        miss = {c for c, v in asked.items() if fits(k, c, v, material) is None}   # 聞かれた条件は、筛るときと同じ範囲で
-        miss |= {c for c, v in pref.items() if fits(k, c, v, pref.get("material", material)) is None}   # 推し量った条件は、推し量った材料で
-        for c in miss:   # 一コマで、一つの条件は一回だけ数える
+        miss = {c for c, v in asked.items() if fits(k, c, v, material) is None}
+        miss |= {c for c, v in pref.items() if fits(k, c, v, pref.get("material", material)) is None}
+        for c in miss:
             unknown[c] = unknown.get(c, 0) + 1
         if material and k[5] and not any(material in str(r.get("material") or "") or material in str(r.get("origin") or "") for r in k[5]):
             absent += 1
     hit = pick(asked)
     relaxed = []
-    for cond in ("where", "opened", "material"):   # 一件もないときだけ、一つずつ外す
+    for cond in ("where", "opened", "material"):
         if hit or cond not in asked:
             continue
         del asked[cond]
         relaxed.append(cond)
         hit = pick(asked)
-    score = lambda k: sum(1 for c, v in pref.items() if fits(k, c, v, pref.get("material", material)))   # 撤いた条件ではなく、もとの材料で
+    score = lambda k: sum(1 for c, v in pref.items() if fits(k, c, v, pref.get("material", material)))
     hit = sorted(hit, key=lambda k: (-score(k), k[0], k[2] * 60 + k[3] if k[2] >= 5 else (k[2] + 24) * 60 + k[3]))
     found = [{"day": day, "koma": koma, "start": f"{hh:02d}:{mm:02d}", "where_text": f"michikusa:{day} 第 {koma} コマ",
               "materials": [{x: r.get(x) for x in ("material", "origin", "minutes", "where", "left", "segment")}
@@ -497,8 +536,23 @@ def footprints(since=None, until=None, where=None, material=None, opened=None, p
     return {"kind": "offer" if found else "withhold", "results": found, "explain": explain}
 
 
+def visible():
+
+
+    import _taguri_guard as guard
+    try:
+        ranges = guard.ranges_now()
+    except (OSError, ValueError) as error:
+        error.add_note(".タイムマシン/.exclude が読めないので、たぐらない（外した範囲を見せないため）")
+        raise
+    view = guard.catalog_view(_koyori.load(), ranges)
+    texts, _ = guard.documents(view)
+    return view, texts
+
+
 def main():
-    ap = argparse.ArgumentParser(description="たぐり：発話からこよりを手繰る。--replay でさかのぼり")
+    ap = argparse.ArgumentParser(description="たぐり：発話からこよりを手繰る。--replay でさかのぼり。"
+                                 "ふつうに呼んだときと --timeline は、いまの .exclude にかかる断片を外して探す")
     ap.add_argument("query", nargs="?")
     ap.add_argument("--replay", action="store_true")
     ap.add_argument("--timeline", action="store_true", help="夕顔の項目の、前のところを探す（直前の発話は渡さない）")
@@ -520,10 +574,12 @@ def main():
         print(json.dumps(footprints(a.since, a.until, a.where, a.material, a.opened, prefer), ensure_ascii=False, indent=1))
         return
     if a.timeline:
-        print(json.dumps(timeline(a.query or ""), ensure_ascii=False, indent=1))
+        view, texts = visible()
+        print(json.dumps(timeline(a.query or "", catalog=view, texts=texts), ensure_ascii=False, indent=1))
         return
     t0 = time.perf_counter()
-    r = check(taguri(a.query or ""))
+    view, texts = visible()
+    r = check(taguri(a.query or "", catalog=view, texts=texts))
     r["seconds"] = round(time.perf_counter() - t0, 3)
     print(json.dumps(r, ensure_ascii=False, indent=1))
 

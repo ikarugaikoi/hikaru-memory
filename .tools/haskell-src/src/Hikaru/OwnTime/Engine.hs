@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | ドリフト：ここにもう少しいるか（設計稿「数学修正」第 7 条）。
+-- | ドリフト：ここにもう少しいるか。
 --
 -- 出来事ごとに更新する、弱まっていく累積器 x。証拠 m は本当の節目で
 -- 一度だけ計算し、直前の一区切りのあいだ同じ m が続いたとみなして、その一区切りの長さで
@@ -108,7 +108,7 @@ rechooseContinue :: Drift -> Drift
 rechooseContinue _ = Drift 0 Rechosen
 
 
--- | 慣れ F と飽き S（設計稿「数学修正」第 6 条）。同じ材料への本当の接触で増える。
+-- | 慣れ F と飽き S。同じ材料への本当の接触で増える。
 --
 -- 新しい接触で F ← F + a_F(1 − F)、S ← S + a_S(1 − S)。接触し続けているあいだ、
 -- S は S_eq = a/(a + b) へ向かって増える（a = ln2/H_sat、b = ln2/(2 日)）。
@@ -162,8 +162,7 @@ fDecay :: Params -> Double -> Unit -> Unit
 fDecay p t f = clampUnit (unitValue f * 2 ** (negate t / (pHFDays p * minutesPerDay)))
 
 
--- | 五分の一：ユーザーに関わることが、自分の時間を占めすぎないように（設計稿
--- 「数学修正」第 8 条）。
+-- | Limit the share of activity devoted to user-related material.
 --
 -- 出どころの分かっている、自分から投じた時間だけを数える（休み、ぼんやり、一時停止、
 -- コマの終わりの待ちは入れない）。出どころが分からないものは別に数え、無関係には入れない。
@@ -175,7 +174,7 @@ fDecay p t f = clampUnit (unitValue f * 2 ** (negate t / (pHFDays p * minutesPer
 --
 -- 5 分なにかをするたびに、ユーザーに関わることへ 1 分の枠が増える、と考えてよい。
 -- 前の書き方（比率に、データ量の重み B/(B + 30) を掛ける）は、比率が 40% を超えると
--- 頭打ちになり、無関係なことをするほど押しが強くなった（Codex の指摘、2026-10-22）。
+-- 頭打ちになり、無関係なことをするほど押しが強くなった。
 -- g は「何を目の前に出すか」の層でだけ、関わる候補の重みに掛ける。興味にもドリフトにも
 -- 入れない。
 data SourceKind = Related | Unrelated | UnknownSource
@@ -226,7 +225,7 @@ sourcePressure p ledger =
   in 1 - (1 - pSrcFloor p) * h
 
 
--- | 価値と、ほかで得られそうな価値（設計稿「数学修正」第 2・7 条）。
+-- | 価値と、ほかで得られそうな価値。
 --
 -- V = I + w_F·F − S − λ·e²。選ぶときに比べるのは、次の一区切りの一分あたりの価値で、
 -- 好みの量であって、測った収益ではない。
@@ -235,9 +234,9 @@ sourcePressure p ledger =
 -- つけて平均したもの。確率は選ぶときに本当に使う値 V_i から（五分の一の下押しの前、
 -- log g は入れない）、値は「触れたあと」の V_i⁺ で計算する（同口径）。触れたあとの値は、
 -- 次の一歩が新しい接触になる候補にだけ、同じ newContact を当ててから同じ V の式で計算する
--- （補正の式を別に持たない。w_S = 1 と書いていた式と同じ値になる。Codex の指摘、2026-10-22）。
+-- （補正の式を別に持たない。w_S = 1 と書いていた式と同じ値になる）。
 -- ほかの候補が一つもなければ V_else = V_rest（softmax はしない）。同じものの入口が
--- いくつあっても一つに数える（Codex の指摘、2026-10-22）。
+-- いくつあっても一つに数える。
 -- | 何もしないで休むことの価値。比べる相手として置く。
 vRest :: Double
 vRest = 0
@@ -297,7 +296,7 @@ vElse p lam cands =
       in max vRest (sum (zipWith (*) ps after))
 
 
--- | 自分の時間の出来事を、一つの状態に順に当てていく（設計稿「数学修正」第 4〜8 条）。
+-- | 自分の時間の出来事を、一つの状態に順に当てていく。
 --
 -- 疲れと借り（'Hikaru.OwnTime.Fatigue'）、材料ごとの慣れと飽き、いま関わっている
 -- ことのドリフト、五分の一の記録、コマの先行量 A を、一つの 'Engine' にまとめる。
@@ -319,7 +318,7 @@ vElse p lam cands =
 -- 同じで、先に節目を（選び直す前の活動を、選び直したあとの区切りに混ぜないため）。
 -- 裏づけの途中で A が尽きたときも、積分していない活動があれば、そこで止まって残りの時間を
 -- 返す（'StopNeeded'）。呼ぶ側が節目を済ませてから、残りを空きとして渡す（空きの弱まり
--- を、まだ入っていない証拠より先に当てないため。Codex の指摘、2026-10-22）。外出の終わり
+-- を、まだ入っていない証拠より先に当てないため）。外出の終わり
 -- （'EndOuting'）だけは、待たずに止める。積分できなかった分は 'EndedUnsettled' で返す。
 --
 -- 線を越えたことは、決めるまで残る。一度め（'FirstCrossing'）なら選び直すまで、二度め
@@ -377,11 +376,11 @@ data Event
   | StartAttempt (Maybe Unit)           -- ^ 自分の時間を始めてみる（その日の自評は一度だけ）
   | NightQuiet Minutes                  -- ^ 開いているウィンドウの中の静けさの累計
   | Deliver MaterialId Burden Minutes         -- ^ 読む一区切りを渡す（換算の分）
-  | Record MaterialId Burden Minutes          -- ^ もう読んだ分を記す（2026-10-28、Codex の再々審査）。許しを問わない：線の答え待ちでも、
+  | Record MaterialId Burden Minutes          -- ^ もう読んだ分を記す。許しを問わない：線の答え待ちでも、
                                         --   コマ・その日・努力の枠を超えても断らない（起きたことだから）。超えた分は A が L を超えて残り、
                                         --   実時間で裏づけられるまで次の一区切りを渡せない。線の決まりは変えない（答えの代わりをしない）
   | Work MaterialId Burden Minutes            -- ^ 書いた・作った（本当に過ごした分）。読む枠は使わず、A にも積まない。時計はその分進み、
-                                        --   その材料の接触・出どころ・ドリフトの活動の時間になる（2026-10-28）
+                                        --   その材料の接触・出どころ・ドリフトの活動の時間になる
   | Carry Minutes                       -- ^ 実時間が経つ。A を裏づける（A を超えた分は空き。ただし積分していない活動があれば、A が尽きたところで止まる）
   | StopAt (Maybe Willing) [Candidate]  -- ^ 本当の節目。証拠を積分して線を見る
   | Rechoose Bool                       -- ^ 一度め越えたあと：続ける（True）／このことを終える（False）
@@ -584,9 +583,9 @@ carry p t0 e0 = go t0 e0
         in go (t - c) e'
 
 
--- | 帳簿：実時間の出来事を、引擎（'Hikaru.OwnTime.Engine'）の出来事に写す（2026-10-28）。
+-- | 帳簿：実時間の出来事を、引擎（'Hikaru.OwnTime.Engine'）の出来事に写す。
 --
--- 引擎は分の時計で動く純粋な計算で、「いま何時か」「ユーザーが帰ってきた」「起きたわたしがこれだけ読んだ」を
+-- 引擎は分の時計で動く純粋な計算で、「いま何時か」「ユーザーが帰ってきた」「実行中のモデルがこれだけ読んだ」を
 -- 知らない。ここが、その橋。閉じた輪の模擬（test-owntime/OwnTimeSim.hs）で世界と代役がしていたことのうち、
 -- 本物の世界と本物のわたしに置き換わらない部分――時間の流れを四種の区間に分けて当てる、節目で線を見る、
 -- 段の始まりと終わり、日の変わり目――を、ここに移した。
@@ -595,9 +594,9 @@ carry p t0 e0 = go t0 e0
 --     自分の時間の外（'Elapse'）、一時停止（'Pause'）、休み（'Rest'）、時段が開いている（'Carry'。先行量 A を
 --     裏づけ、尽きた残りは空き）。積分していない活動があって引擎が「先に節目を」と言えば、気持ちを聞かずに節目を
 --     打ってから続ける（模擬の「話が来た・帰った、その時は聞かない」と同じ）。
---   * 起きたわたしが走っているあいだは進めない。落ち着いたとき（'landing'）に、渡した量（'Deliver'）を先に
+--   * 実行中のモデルが走っているあいだは進めない。落ち着いたとき（'landing'）に、渡した量（'Deliver'）を先に
 --     記してから、コマの始まりから今までを 'Carry' で裏づける。渡した量を記す前に時間を流すと、読んでいた時間が
---     空きに数えられてしまう（設計稿「数学修正」第 4 条の「格内最多超前一格」）。
+--     空きに数えられてしまう。
 --   * 段の始まり（'segmentStart'）では、夜の窓の静けさを精算して（'NightQuiet'）、始めてよいか聞く
 --     （'StartAttempt'）。枠が 5 分に満たなければ起こさない。
 --   * 段の終わり（'segmentEnd'）では、積分していない活動があれば節目を打ってから 'EndOuting'。A は残る。
@@ -605,7 +604,7 @@ carry p t0 e0 = go t0 e0
 --     終わりから数え直す。
 --   * 候補（'proposals'）：知っている材料と、まだ知らない候補（inbox、前から読みたかったもの）に、
 --     いまの λ で値をつけ、ユーザーに関わるものには五分の一の下押し g を掛けて、softmax（τ）で重みにする。
---     一つを引いて提案にし、並べて起きたわたしに見せる。選ぶのは起きたわたし。
+--     一つを引いて提案にし、並べて実行中のモデルに見せる。選ぶのは実行中のモデル。
 --
 -- 時刻の写し方：引擎の時計（分）＝ 'lgEpoch' からの分。'lgSyncedAt' を進めるたびに同じだけ引擎にも流す。
 data Ledger = Ledger
@@ -615,10 +614,10 @@ data Ledger = Ledger
   , lgDayStart    :: UTCTime         -- ^ いまの HouseDay の始まり（引擎に EndDay を当てた日の次）
   , lgWindowStart :: UTCTime         -- ^ 夜の回復の窓の始まり
   , lgInSegment   :: Bool            -- ^ 段の中（segmentStart 済み、segmentEnd 前）
-  , lgRestUntil   :: Maybe UTCTime   -- ^ 休むと決めた時刻まで（起きたわたしが「先に休みたい」と言った）
+  , lgRestUntil   :: Maybe UTCTime   -- ^ Optional end of a requested break
   , lgSegment     :: Maybe SegmentId      -- ^ いまの段の鍵（見張りの段の始まりと種類）。鍵が替わったら旧い段を閉じてから開く
   , lgSettled     :: [Int]           -- ^ もう帳簿に入れた運行の番号（新しいものから 50 まで）。同じ書き置きを二度入れない
-  , lgObs         :: Map.Map MaterialId [Obs]  -- ^ 材料ごとの、読んだあとの面白さ・負担の観察（設計稿「数学修正」第 9 条）
+  , lgObs         :: Map.Map MaterialId [Obs]  -- ^ 材料ごとの、読んだあとの面白さ・負担の観察
   , lgAlias       :: Map.Map MaterialId MaterialId   -- ^ 候補の入口（inbox/ファイル名）→ 帳簿の材料の名前。同じものを二つに数えない
   }
   deriving (Show)
@@ -631,7 +630,7 @@ ledgerStart :: Params -> UTCTime -> UTCTime -> Ledger
 ledgerStart p now dayStart = Ledger (engineStart p) now now dayStart now False Nothing Nothing [] Map.empty Map.empty
 
 -- | 見積もり：μ = (1·0.5 + Σ w_j·y_j)/(1 + Σ w_j)、w_j = 2^(−経った日/14)。一般の見積もりの重みは弱まらないので、
--- 古い観察が薄れると 0.5 に戻っていく（設計稿「数学修正」第 9 条）。観察がなければ Nothing。
+-- 古い観察が薄れると 0.5 に戻っていく。観察がなければ Nothing。
 estimateAt :: Double -> (Obs -> Maybe Double) -> [Obs] -> Maybe Double
 estimateAt clock field obs =
   let ws = [ (2 ** (negate (max 0 (clock - obAt o)) / (14 * 1440)), y) | o <- obs, Just y <- [field o] ]
@@ -670,7 +669,7 @@ candidatesNow p lg news except =
               , not (Map.member (ncId n) (lgAlias lg)) ]
   in dedupeCandidates (known ++ fresh)
 
--- | 起きたわたしに見せる一つ分。
+-- | 実行中のモデルに見せる一つ分。
 data Proposal = Proposal
   { prId      :: MaterialId
   , prOrigin  :: Maybe Origin   -- ^ 知らない候補なら、その出どころ。知っている材料は引擎のもの
@@ -695,8 +694,7 @@ proposals p lg news seed =
       g = sourcePressure p (enSource e)
       related k = maybe False (fromMaybe False . isHumanSpeakerRelated) (originOfCand lg news k)
       vals = [ (c, candidateValue p lam c) | c <- cands ]
-      -- 下押しは「何を目の前に出すか」の層でだけ：τ·log g を値に足してから softmax(v/τ)（重みに g を掛けるのと同じ。
-      -- 2026-10-28 まで τ を掛け忘れていて、g が g^(1/τ) になっていた。Codex の審査 B3）
+      -- Adding τ log g before softmax(v/τ) multiplies the weight by g.
       adj = [ (c, v, if related (candId c) then v + pTau p * log g else v) | (c, v) <- vals ]
       ws = softmax (pTau p) [ a | (_, _, a) <- adj ]
       rows = zipWith (\(c, v, _) w -> (c, v, w)) adj ws
@@ -749,7 +747,7 @@ settleIfNeeded p news lg = case enActivity (lgEngine lg) of
   _ -> (lg, [])
 
 -- | A を裏づける（実時間 len 分のうち、A のある分だけ）。返すのは残りの分。節目は打たない（呼ぶ側が、その節目に
--- 自述があるかどうかで決める。2026-10-28、Codex の審査 B4：ここで先に「気持ちを聞かない節目」を打つと、書き置きの
+-- 自述があるかどうかで決める。ここで先に「気持ちを聞かない節目」を打つと、書き置きの
 -- 自述が吞まれていた）。
 carryPhase :: Params -> Double -> Ledger -> (Ledger, Double, [String])
 carryPhase p len lg =
@@ -871,7 +869,7 @@ data WorkItem = WorkItem
   }
   deriving (Show)
 
--- | 起きたわたしが書き置きに書いたこと。
+-- | 実行中のモデルが書き置きに書いたこと。
 data Report = Report
   { rpItems     :: [ReportItem]      -- ^ 読んだ材料（何も読めなかったなら空）
   , rpStep      :: Maybe Step        -- ^ 読んだあとの気持ち（最後の材料について）
@@ -911,7 +909,7 @@ landing p news now runId rp lg00
       -- let_go と答えて、その材料も読んでいたら：読んだ分を記してから終える。それ以外は、読む前に答えを当てる
       answerLater = rpRechoice rp == Just LetGo && readAsked
       (lgQ, nQ) = if answerLater then (lgS, []) else answer asked lgS
-      -- その日はじめの入れより前なら、自評を渡す（その日に一度だけ。凍る前にしか効かない。何も読まなかった書き置きでも。設計稿「自評」）
+      -- Supply self-assessment only before the first entry of the day.
       (lgQs, nQs) = case rpSelfReport rp of
         Just r | isNothing (dayFrozen (enFatigue (lgEngine lgQ))) ->
           let (_, l) = apply p (StartAttempt (Just r)) lgQ in (l, ["今天的自评 " ++ show (unitValue r)])
@@ -954,7 +952,7 @@ landing p news now runId rp lg00
         (lgH, nH) = afterFeeling lgG
     in (lgH { lgSyncedAt = now }, gapNote ++ nS ++ nQ ++ nD ++ nE ++ nF ++ answerNote ++ nG ++ nH ++ unansweredNote lgH ++ ["最后读的是「" ++ materialString lastMat ++ "」"])
   where
-    -- 一つの接触には観察を一つ（設計稿「数学修正」第 9 条。Codex の審査 38）。同じ材料が途切れずに続いているあいだ
+    -- 一つの接触には観察を一つ。同じ材料が途切れずに続いているあいだ
     -- （このコマを起こしたときに続いていた接触の続き、あるいはこのコマの中で同じ材料が続けて出てきた）は、最後の観察を
     -- 改める：あとから来た有効な値で書き換え、来なかった欄は前の値を残す。A → B → A は、二度めの A が新しい接触
     observe cont clock lg its =

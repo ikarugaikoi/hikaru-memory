@@ -1,55 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
--- | 自分の時間の見張り（hikaru-owntime）。いまは試運転だけ（2026-10-22 から。2026-10-23 に最終案のとおり作り直した：
--- デスクトップの 参考文献精读_2026-10-22/26_修正方案定稿.md）。
---
--- > hikaru-owntime talk-mark                UserPromptSubmit の hook。その会話を前に読んだところから続けて読み、記録される
--- >                                         一言の時刻を「ユーザーの最後の一言」に入れる（中身は読まないし、残さない）。
--- > hikaru-owntime turn-end                 何もしない（2026-10-22 の夜の形の名残。設定から外すまで、呼ばれても 0 で終わる）。
--- > hikaru-owntime presence 所 様子 [どこ]   話しているわたしが「いまどこで何をしているか」を一筆書き留める（まず待ちの状態へ。
--- >                                         書いて一分のあと、見張りが確かめて効かせる）。所は home / out、様子は with / own / asleep、
--- >                                         どこは out のときだけ。presence clear で消す。presence talk は「話に向き合う」層
--- >                                         （所と様子の上に重ねる。書いた瞬間から効く）。とばりの中の会話からは書かない。
--- > hikaru-owntime check --dry-run          launchd から一分ごと。決める前に、書き足された会話を読み足し、待っている一筆を確かめ、
--- >                                         家にいるか（doko.json）、最後の一言、一筆から、第二ブロックの決まり（'Hikaru.OwnTime.Trigger'）で
--- >                                         始める・一時停止・再開・終わるを決めて、試運転の記録に一行書くだけ。わたしは起こさない。
--- > hikaru-owntime run                      時守（2026-10-28 から）。launchd から一分ごと。見張りの state.json を時段として読み、
--- >                                         runner.json（実行の段階）と突き合わせて、起こす・止めるよう伝える・何もしない、を決める。
--- >                                         起こすときは claude -p を子として起こし、収まるまでここで待つ。くわしくは下の「時守」の節。
--- > hikaru-owntime now                      話しているわたしが、ユーザーに「いま何してる」「さっき何読んでた」と聞かれたときに見る。
--- >                                         家のわたしがいま読んでいるか、次を待っているか、最後に終わったコマで何を読んだか、
--- >                                         しおり、きょう読んだ量を、日本語で数行（2026-10-28 から）。
--- > hikaru-owntime status                   いまの状態と、試運転の記録の終わりのほうを出す。
---
--- 置き場所は ~/.local/state/hikaru/owntime/（HIKARU_OWNTIME_STATE で変えられる）：
---
---   * talk.json：見た最後の記録される一言（時刻と、どの会話か。別の会話に同じ時刻の一言があれば tied）と、
---     直近一日の記録される一言の時刻（層の終わりを順に見分けるため）。数も中身も持たない。進めるだけで、戻さない。
---   * presence.json：効いている一筆、待っている一筆、話に向き合う層。
---   * sessions/：会話ごとの控え。どこまで読んだか（と inode）、とばりの状態（外／中／分からない）、
---     列の模型（それぞれの項目が合言葉か・道具の知らせか、列の中か・取り出されて届くのを待っているか・届いて列から外れるのを
---     待っているか。中身も指紋も持たない）、この会話で見た最後の記録される一言、届いた最後の記録される一言。
---   * state.json：見張りのいまの状態
---   * dryrun.log：試運転の記録（中国語で書く）。ユーザーと突き合わせが済んだら消す。
---   * trouble.log：読めなかったわけ（中身は書かない。記録される部分で起きたことだけ。とばりの中、分からない
---     状態、合言葉が列にあるあいだ、合言葉にまつわる異常は、一行も書かない。調べるためだけのもので、話すわたしは読まない）
---
--- とばりの中かどうかは、核と同じ 'Hikaru.Conversation.Parse' と 'Hikaru.Conversation.Hidden' の合言葉の見分けで、
--- 届いた一言ごとに進める。三つの状態：とばりの外／中／分からない。始まりの合言葉で下り、終わりの合言葉で上がる。
--- 分からない（読めない行のあと、列の異常のあと）は、数えず、一筆も書かせず、次に届いた完全な始まりか終わりの合言葉で
--- 元に戻る（壊れた行に何が書いてあっても、始まりの合言葉のあとはとばりの中、終わりの合言葉のあとは外、と決まるから）。
---
--- 一言の見え方（2026-10-22・23 に本物の記録で確かめた。最終案の H1〜H7）：
---   * ユーザーが送った瞬間に queue-operation の enqueue の行（中身つき）。空いていればすぐ dequeue と user の行。
---     わたしが返事を書いているあいだなら、そのひとまとまりの道具が全部終わってから queued_command の行（届いた）、そのあと
---     remove の行（理由は absorbed_mid_turn）。列は先入れ先出し。
---   * だから、見た最後の一言は enqueue の行で進め（合言葉が列にあるあいだは、その後ろに並んだ一言は数えない）、
---     届いた最後の一言は user の行と queued_command の行で進める。一筆が受けた一言は、届いたほう。
---   * 列の模型は、項目の種類（合言葉／ふつう／道具の知らせ）と段階だけ。届いた一言は、同じ種類の先頭の項目に当て、
---     その前に残っていた項目は、記録が抜けたものとして片づける（その中に合言葉があれば「分からない」へ）。
---     合言葉が届かないまま列を去ったときも「分からない」へ。
---
--- Recovery protocol (v1, 2026-10-30):
+-- Monitor state and recovery records.
 --   stuck = {markerVersion:1, failures:[{worker,fault:{file,reason},first,
 --             latest,consecutive,event}]}. Workers are Check / Run / Launch / Talk.
 --   Only the successful worker clears its entry. Resumed is recorded in run.log
@@ -85,34 +36,10 @@
 -- locks (R3), footprint terminal states (R4), StartFailures, and warning-only
 -- learning-history writes keep their existing contracts.
 --
--- 本番の核（hikaru-core）とは別に、同じ源から作る（owntime/build.sh）。核に入れるのは、重构清单（`重构清单_2026-10-08.md`）の手順で。
 
--- 時守（hikaru-owntime run） ---------------------------------------------------------
 --
--- 決めるのは 'Hikaru.OwnTime.Runner.tick'（純粋）。ここは、それに見えたことを渡し、出てきた動作をする。
--- 読む量・疲れ・慣れと飽き・先行量 A は帳簿（'Hikaru.OwnTime.Ledger'、engine.json）が引擎に当てる。
 --
---   * 時段は、見張りの state.json の session から読む（null → 閉じている、paused → 一時停止、それ以外 → 開いている。
---     段の鍵は、始まった時刻と種類）。
---   * 実行の段階は runner.json。起こした子の pid も一緒に持つ。
---   * 起こすときは、この入口が claude -p を子として起こし、収まるまでここで待つ（10 秒ごとに時段を読み直して tick に
---     渡す。止めるよう言われたら SIGTERM、一分たっても収まらなければ SIGKILL）。launchd は同じ名札を重ねて起こさない
---     ので、待っているあいだは次の一分は来ない。待っているあいだに自分が死んだら（再起動など）、次の run が
---     runner.json の pid の生き死にと、書き置きのファイルがあるかどうかから拾う。
---   * 帳簿：一分ごとに、日の変わり目（EndDay）、書き置き（Deliver と、コマの始まりからの裏づけ）、時段に合わせた時間の
---     流し方（外／一時停止／開いている）の順で当て、engine.json に書く。起こす前に、段の始まりなら静けさを精算して
---     枠を聞き、候補に値と重みをつけて brief に並べる（引いた一つに ★）。
---   * 書き置き（landing.json）は、起きたわたしが作業場に書く。手順書にある欄：delivered、enough、minutes、
---     next_earliest_minutes、material、bookmark と、帳簿のための material_id、origin、interest、burden、willing、
---     rechoice。footprint.md は、その日の .みちくさ/YYYY-MM-DD.md.b64 に封をして書き足す（核の Seal にみちくさを
---     登記するまでの仮の書き方。平文は家に残さない）。
---   * 枠（Room）は、帳簿の枠（努力分）が 5 以上で、その日に読んだ換算が pDayCap 未満で、休むと決めた時刻を過ぎている。
---   * 子には、手順書を system prompt に足して、道具は Read / Write / WebFetch / WebSearch / Glob / Grep と、めがね
---     （owntime/megane.py。文字化けするページを取り寄せる。Bash はこの一つの形だけ許す）だけ、作業場を
---     cwd に、inbox/ だけ余分に読めるようにして渡す。令牌は ~/.config/hikaru/claude/oauth-token から読んで
---     子の環境にだけ入れる（わたしは中を見ないし、どこにも書かない）。
 --
--- 置き場所（stateDir の中）：runner.json、engine.json、runner.lock、run.log（中国語）、work/runs/<運行の番号>/
 -- （brief.md、previous.md、landing.json、footprint.md、result.json、stderr.log）。
 
 module Hikaru.OwnTime.Tokimori
@@ -155,7 +82,7 @@ import System.Environment (lookupEnv)
 import System.Exit (ExitCode(..))
 import System.FilePath ((</>))
 import System.IO (IOMode(WriteMode), withFile)
-import System.IO.Error (catchIOError, isDoesNotExistError)
+import System.IO.Error (catchIOError, isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Signals (Signal, nullSignal, sigKILL, sigTERM, signalProcess)
 import System.Posix.Types (ProcessID)
 import System.Process
@@ -168,25 +95,53 @@ loadRunning dir now name parse initial =
       then Rebuild "reset runner to idle after confirming no child process; retain unused run IDs" (idleRunner dir now)
       else LastGood
 
--- lsof enumerates open files and working directories in the private run tree.
+loadRunner :: FilePath -> UTCTime -> IO RunnerFile
+loadRunner dir now = do
+  let path = dir </> "runner.json"
+  H.resumeRepair dir path
+  there <- filePresent path
+  if there then loadRunning dir now "runner.json" parseRunner emptyRunnerFile >>= beyondUsed else do
+    rf <- either (stateFailure path) pure . parseJSON parseRunner =<< idleRunner dir now
+    let next = rsNextRunId (rfState rf)
+    when (next > 1) $ runLog dir now ("runner.json 不见了。确认没有还在跑的子进程，从第 " ++ show next ++ " 号接着编")
+    pure rf
+  where
+    beyondUsed rf = case rsPhase (rfState rf) of
+      Vacant -> do
+        used <- largestRun dir now
+        let next = rsNextRunId (rfState rf)
+        if next > used then pure rf else do
+          runLog dir now ("runner.json 里的下一个号 " ++ show next ++ " 已经用过，改从第 " ++ show (used + 1) ++ " 号接着编")
+          pure rf { rfState = (rfState rf) { rsNextRunId = used + 1 } }
+      _ -> pure rf
+
+-- lsof enumerates open files and working directories in a private run tree.
 -- Any live holder or diagnostic means absence has NOT been established.
+nobodyIn :: FilePath -> IO Bool
+nobodyIn tree = do
+  (code, out, err) <- readProcessWithExitCode "/usr/sbin/lsof" ["-n", "-P", "+D", tree, "-Fp"] ""
+  let parsePid ('p':digits)
+        | not (null digits), all (\c -> c >= '0' && c <= '9') digits
+        , Just pid <- (readMaybe digits :: Maybe Integer)
+        , pid > 0, pid <= fromIntegral (maxBound :: ProcessID) = Just (fromIntegral pid)
+      parsePid _ = Nothing
+  case traverse parsePid (lines out) of
+    Just [] -> pure (null err && code == ExitFailure 1)
+    Just pids | null err, code == ExitSuccess -> not . or <$> mapM alive pids
+    _ -> pure False
+
 idleRunner :: FilePath -> UTCTime -> IO B.ByteString
 idleRunner dir now = do
   let runs = dir </> "work" </> "runs"
-  (code, out, err) <- readProcessWithExitCode "/usr/sbin/lsof" ["-n", "-P", "+D", runs, "-Fp"] ""
-  unless (null err && code == ExitFailure 1 && null out) $ do
-    let parsePid ('p':digits)
-          | not (null digits), all (\c -> c >= '0' && c <= '9') digits
-          , Just pid <- (readMaybe digits :: Maybe Integer)
-          , pid > 0, pid <= fromIntegral (maxBound :: ProcessID) = Just (fromIntegral pid)
-        parsePid _ = Nothing
-        uncertain = stateFailure (dir </> "runner.json") "cannot confirm absence of child processes; runner was not reset"
-    case traverse parsePid (lines out) of
-      Just pids | null err, code == ExitSuccess, not (null pids) -> do
-        living <- mapM alive pids
-        when (or living) uncertain
-      _ -> uncertain
-  names <- listDirectory runs
+  idle <- nobodyIn runs
+  unless idle $ stateFailure (dir </> "runner.json") "cannot confirm absence of child processes; runner was not reset"
+  largest <- largestRun dir now
+  let fresh = emptyRunnerFile { rfState = initialRunner { rsNextRunId = largest + 1 } }
+  pure (BL.toStrict (A.encode (runnerValue fresh)))
+
+largestRun :: FilePath -> UTCTime -> IO Int
+largestRun dir now = do
+  names <- listDirectory (dir </> "work" </> "runs")
   completed <- readDone dir now
   ledger <- loadHealing H.Run dir now (dir </> "engine.json") (parseLedger defaultParams)
     (ledgerStart defaultParams now now) LastGood
@@ -195,22 +150,16 @@ idleRunner dir now = do
                 , Just n <- [toBoundedInteger value]] ++ lgSettled ledger
       largest = maximum (0:ids)
   when (largest == maxBound) $ stateFailure (dir </> "runner.json") "run ID space is exhausted"
-  let fresh = emptyRunnerFile { rfState = initialRunner { rsNextRunId = largest + 1 } }
-  pure (BL.toStrict (A.encode (runnerValue fresh)))
+  pure largest
 
--- | 帳簿に、この一分を当てる：日の変わり目、書き置き、時段に合わせた時間の流し方。段の始まりなら枠を聞く。
 settleLedger :: RunEnv -> UTCTime -> UTCTime -> Period -> Phase -> Observation -> Maybe (Run, LandingFile) -> [NewCandidate] -> Ledger -> IO (Ledger, Room)
 settleLedger env now dayStart period phase obs landed news lg0 = do
   let p = defaultParams
       note = mapM_ (runLog (reDir env) now)
-  -- 子がまだ生きている（書き置きも消えたも見えていない）あいだは、帳簿を進めない（日替わりも、段を閉じるのも、
-  -- 書き置きが来てから。先に進めると、読んでいた時間が空きや段の外として記されてしまう。2026-10-28 の自己点検と、
-  -- Codex の審査 B1）
   let childAlive = case (phase, obs) of
         (Vacant, _) -> False
         (_, StillRunning) -> True
         _ -> False
-  -- 書き置き（コマの始まりから今までを裏づける）。日替わりより先に：またいだコマの読んだ分は、起こした日のもの
   lg1 <- case landed of
     Just (r, lf) ->
       let RunId rid = runId r
@@ -218,7 +167,6 @@ settleLedger env now dayStart period phase obs landed news lg0 = do
           (l, ns) = landing p news now rid rp lg0
       in note ns >> pure l
     Nothing -> pure lg0
-  -- 日の変わり目。何日もまたいでいたら、一日ずつ（Codex の審査 B5）
   let crossDays l
         | childAlive = pure l
         | lgDayStart l < dayStart = do
@@ -230,7 +178,6 @@ settleLedger env now dayStart period phase obs landed news lg0 = do
             crossDays l'
         | otherwise = pure l
   lg2a <- crossDays lg1
-  -- 見張りの段の鍵が替わっていたら、旧い段を閉じてから（Codex の審査 B1）
   let keyOf (PeriodOpen k) = Just (segKeyText k)
       keyOf (PeriodPaused k) = Just (segKeyText k)
       keyOf PeriodClosed = Nothing
@@ -239,7 +186,6 @@ settleLedger env now dayStart period phase obs landed news lg0 = do
     (True, Just old, Just new) | old /= new, not childAlive ->
       let (l, ns) = segmentEnd p news now lg2a in note ("段的键变了，先结旧段" : ns) >> pure l
     _ -> pure lg2a
-  -- 時段と段階に合わせて時間を流す（走っているあいだは流さない）
   (lg3, room) <- case (period, phase, isJust landed) of
     (PeriodClosed, _, _)
       | childAlive -> pure (lg2, NoRoom)
@@ -262,15 +208,11 @@ settleLedger env now dayStart period phase obs landed news lg0 = do
   where
     roomOf l r =
       let resting = maybe False (> now) (lgRestUntil l)
-      -- 起こしてよいかは、努力の枠と、A がコマを食いつぶしていないこと、休み中でないことだけで決める。その日の読む枠は
-      -- 入れない（読む枠が尽きても、書く・作る・休むはできる。brief でそう伝える。Codex の審査 38 の第六類）
       in if r >= 5 && activityRoom defaultParams l >= 5 && not resting then HasRoom else NoRoom
 
--- | 一回の tick を当てて、記録に書き、足跡があればみちくさへ、動作を返す。
 applyTick :: RunEnv -> UTCTime -> UTCTime -> Period -> Observation -> Maybe LandingFile -> RunnerFile -> IO (RunnerFile, [Action], Ledger)
 applyTick env now dayStart period obs landingFile rf = do
   news <- newCandidates env
-  -- | 帳簿を読む。なければ今から始める。
   lg0 <- loadRunning (reDir env) now "engine.json" (parseLedger defaultParams) (ledgerStart defaultParams now dayStart)
   let landed = case (rsPhase (rfState rf), obs, landingFile) of
         (ph, Arrived rid _, Just lf) | Just r <- currentRun ph, runId r == rid -> Just (r, lf)
@@ -278,22 +220,23 @@ applyTick env now dayStart period obs landingFile rf = do
   forM_ landed $ \(_, lf) -> forM_ (lfReview lf) $ \why ->
     runLog (reDir env) now ("待核对：" ++ why ++ "。这一格不入账，落点原样留着，这一段先停，等人看")
   (lg, room) <- settleLedger env now dayStart period (rsPhase (rfState rf)) obs landed news lg0
+  let activeRun = case obs of
+        StillRunning -> runId <$> currentRun (rsPhase (rfState rf))
+        _ -> Nothing
+  retryPieces env now (maybe [] pure activeRun ++ [ runId r | Just (r, _) <- [landed] ])
+    [ pid | Just (_, lf) <- [landed], isNothing (lfReview lf), Just pid <- map wdId (lfWorkRaw lf) ] (handOverStories env now)
   forM_ landed $ \(r, lf) -> do
     keepFootprint env now r
     when (isNothing (lfReview lf)) $ do
       drafts <- keepPieces env now r lf
       keepStructured env now r lf drafts
-  let activeRun = case obs of
-        StillRunning -> runId <$> currentRun (rsPhase (rfState rf))
-        _ -> Nothing
+      handOverStories env now r drafts
   retryFootprints env now activeRun
-  -- 運行が終わったのを見たら、完了の記録を一行（いつからいつまで、どう終わったか。now はこれを読む）
   case (rsPhase (rfState rf), obs) of
     (ph, o) | Just r <- currentRun ph, ended o r -> recordCompletion env now r ph o (fmap snd landed)
     _ -> pure ()
   let (st', acts, notes) = tick defaultParams (Tick now period obs room) (rfState rf)
   forM_ notes (runLog (reDir env) now)
-  -- 段がこの tick で終わったなら、学参数の歴史に一行
   case (rsSegment (rfState rf), rsSegment st') of
     (old, Just seg) | Just why <- segEnded seg
                     , maybe True (\o -> segKey o /= segKey seg || isNothing (segEnded o)) old -> historySegmentEnd env now seg why
@@ -313,7 +256,6 @@ applyTick env now dayStart period obs landingFile rf = do
       NotRunning -> True
       StillRunning -> False
 
--- | 子が収まるまで待つ。10 秒ごとに時段を読み直して tick に渡す。
 waitRun :: RunEnv -> ProcessHandle -> ProcessID -> Run -> Maybe UTCTime -> RunnerFile -> IO RunnerFile
 waitRun env ph pid r askedAt rf = do
   threadDelay (10 * 1000000)
@@ -334,23 +276,21 @@ waitRun env ph pid r askedAt rf = do
                             runLog (reDir env) now "请停以后还不收，强行停了"
                             pure acc
                           Launch _ -> pure acc) askedAt acts
-      -- 強く止めるのは Runner の ForceStop だけ（伝えてから 5 分。重起動のあとと同じ決まり。Codex の再々審査）
       waitRun env ph pid r asked' rf'
     Just ec -> do
       _ <- waitForProcess ph
-      (obs, lf) <- exitObservation now (reWork env) r
+      (obs, lf) <- exitObservation env now ExitConfirmed r
       runLog (reDir env) now ("子进程退出（" ++ show ec ++ "）")
       (rf', _, _) <- applyTick env now dayStart period obs lf rf
       pure rf'
 
--- | 一分の処理。
 run :: [String] -> IO ()
 run _ = H.watchHealth H.Run $ do
   dir <- stateDir
   config <- loadConfig
   home <- getHomeDirectory
   tejun <- fromMaybe (codeRoot config </> ".tools" </> "haskell-src" </> "owntime" </> "手順書.md") <$> lookupEnv "HIKARU_OWNTIME_TEJUN"
-  token <- fromMaybe (home </> ".config" </> "hikaru" </> "claude" </> "oauth-token") <$> lookupEnv "HIKARU_CLAUDE_TOKEN"
+  token <- fromMaybe (codeRoot config </> ".local" </> "config" </> "oauth-token") <$> lookupEnv "HIKARU_CLAUDE_TOKEN"
   let work = dir </> "work"
       env = RunEnv dir work config tejun token
   createDirectoryIfMissing True (work </> "runs")
@@ -368,15 +308,14 @@ run _ = H.watchHealth H.Run $ do
         Right _ -> H.clearStuck H.Launch dir now >> pure False)
       [s | s <- stalls, H.worker s == H.Launch, H.file (H.fault s) == Just token]
     _ <- readDone dir now
-    rf0 <- loadRunning dir now "runner.json" parseRunner emptyRunnerFile
+    rf0 <- loadRunner dir now
     period <- readPeriod now dir
     when (period == PeriodUnknown) $ runLog dir now "见张り的许可不明（读不了，或者五分钟以上没更新），不起新的"
     do
-        -- 前の run が残した運行があれば、その生き死にを見る
         (obs, lf) <- case rsPhase (rfState rf0) of
           Vacant -> pure (NotRunning, Nothing)
-          Running r -> orphan now r (rfPid rf0)
-          Settling r _ _ -> orphan now r (rfPid rf0)
+          Running r -> orphan env now r (rfPid rf0)
+          Settling r _ _ -> orphan env now r (rfPid rf0)
         (rf1, acts, lg) <- applyTick env now dayStart period obs lf rf0
         let signalOwned r sig what = forM_ (rfPid rf1) $ \pid -> do
               mine <- ownsPid (runDirOf work r) pid
@@ -404,10 +343,15 @@ run _ = H.watchHealth H.Run $ do
                 _ <- waitRun env ph pid r Nothing rf2
                 pure ()
   where
-    orphan now r mpid = do
-      work <- (</> "work") <$> stateDir
-      ok <- maybe (pure False) (ownsPid (runDirOf work r)) mpid
-      if ok then pure (StillRunning, Nothing) else exitObservation now work r
+    orphan env now r mpid = do
+      ok <- maybe (pure False) (ownsPid (runDirOf (reWork env) r)) mpid
+      let rdir = runDirOf (reWork env) r
+      made <- isJust <$> missingAsNothing (listDirectory rdir)
+      unless (made || isJust mpid) $ runLog (reDir env) now ("第 " ++ show (runNumberOf r) ++ " 号还没建作业场就停了，没有起过子进程，按没起来收尾")
+      gone <- if isJust mpid || not made then pure True else nobodyIn rdir
+      unless gone $ runLog (reDir env) now ("第 " ++ show (runNumberOf r) ++ " 号的 pid 没记下，作业场里还有进程（或者查不清），先不收")
+      if ok || not gone then pure (StillRunning, Nothing) else exitObservation env now ExitConfirmed r
+    runNumberOf r = let RunId n = runId r in n
 
 
 alive :: ProcessID -> IO Bool
@@ -418,9 +362,6 @@ signalIfAlive :: Signal -> ProcessID -> IO ()
 signalIfAlive sig pid = signalProcess sig pid `catchIOError` \err ->
   if isDoesNotExistError err then pure () else ioError err
 
--- | その pid が、いまもこの運行の claude か（生きていて、作業の場所がこのコマの作業場とぴったり同じ）。
--- 再起動のあとで番号が別の程序に使い回されていても、それに信号を送らないため（2026-10-28、Codex の審査 A3。
--- 命令の行の一部と比べていたときは、runs/1 が runs/10 にも当たった。再審査 4）。
 ownsPid :: FilePath -> ProcessID -> IO Bool
 ownsPid rdir pid = do
   up <- alive pid
@@ -431,20 +372,15 @@ ownsPid rdir pid = do
         canon <- canonicalizePath rdir
         pure (any (\l -> l == 'n' : canon || l == 'n' : rdir) (lines out))
       ExitFailure statusCode -> do
-        -- 生きていることを見てから lsof が調べるまでに、子が終わることがある。
         stillAlive <- alive pid
         if stillAlive then operationFailed ("cannot inspect process working directory: " ++ rdir ++ " (lsof exit " ++ show statusCode ++ ")") else pure False
 
--- | 試しを走らせる形（めがねと同じ Python で）。
 tameshiCommand :: RunEnv -> IO String
 tameshiCommand env = do
   m <- meganeCommand env
   let py = takeWhile (/= ' ') m
   pure (py ++ " " ++ (codeRoot (reConfig env) </> ".tools" </> "haskell-src" </> "owntime" </> "tameshi.py"))
 
--- | めがねを走らせる形。Python は、終端で使っている新しいもの（pyenv の 3.12）を絶対の道で指す。
--- launchd から起きたわたしの PATH だと、系統の 3.9 になってしまうから（2026-10-28）。
--- HIKARU_MEGANE_PYTHON で変えられる。見つからなければ PATH の python3。
 meganeCommand :: RunEnv -> IO String
 meganeCommand env = do
   home <- getHomeDirectory
@@ -455,13 +391,11 @@ meganeCommand env = do
       script = codeRoot (reConfig env) </> ".tools" </> "haskell-src" </> "owntime" </> "megane.py"
   pure (py ++ " " ++ script)
 
--- | まだ引擎が知らない候補：inboxのファイルと、前から読みたかったもの。
 newCandidates :: RunEnv -> IO [NewCandidate]
 newCandidates env = do
   let dirF = userInboxDir env
   names <- maybe [] id <$> missingAsNothing (listDirectory dirF)
   let files = [ NewCandidate (MaterialId (T.pack ("inbox/" ++ n))) (UserInbox (dirF </> n)) | n <- sort names, take 1 n /= "." ]
-  -- 前から読みたかったものは、データとして owntime/読みたいもの.txt に（2026-10-28、Codex の審査 C2）
   r <- missingAsNothing (B.readFile (codeRoot (reConfig env) </> ".tools" </> "haskell-src" </> "owntime" </> "読みたいもの.txt"))
   let hanging = case r of
         Nothing -> []
@@ -472,7 +406,6 @@ newCandidates env = do
   pure (files ++ hanging)
 
 
--- | 起こされたときの文。
 briefText :: RunEnv -> String -> Double -> UTCTime -> Run -> Ledger -> [NewCandidate] -> FilePath -> String
 briefText env megane seed now r lg news rdir =
   let p = defaultParams
@@ -506,10 +439,10 @@ briefText env megane seed now r lg news rdir =
           , "前のコマの作業場：" ++ (reWork env </> "runs") ++ "/番号/（読むだけ。previous.md はその最後の足跡）。"
           , "めがね（ページの本文を UTF-8 で作業場に取り寄せる）：" ++ megane ++ " URL --name 名前" ]
   where
-    kindText OutingSession = "出かけているあいだ"
-    kindText MorningSession = "朝、先に起きて"
-    kindText (MarkedSession Home) = "家で、それぞれ自分のこと"
-    kindText (MarkedSession (Out w)) = "外で待ちながら" ++ (if T.null w then "" else "（" ++ T.unpack w ++ "）")
+    kindText OutingSession = "留守のあいだ"
+    kindText MorningSession = "朝のひととき"
+    kindText (MarkedSession Home) = "家で、それぞれの時間"
+    kindText (MarkedSession (Out w)) = "外での待ち時間" ++ (if T.null w then "" else "（" ++ T.unpack w ++ "）")
     originWord o = case o of
       UserInbox _ -> "inbox"
       ChatSuggestion -> "ユーザーとの話から"
@@ -519,55 +452,58 @@ briefText env megane seed now r lg news rdir =
       Chance -> "偶然"
       UnknownOrigin -> "出どころ不明"
 
--- | 起動の IO 失敗と、所有して待つ子を区別する。失敗は呼び手が既存の失敗枠に精算する。
 data StartResult = StartFailed String | ChildStarted ProcessHandle ProcessID
 
 spawnRun :: RunEnv -> UTCTime -> Run -> Ledger -> IO StartResult
 spawnRun env now r lg = do
   let rdir = runDirOf (reWork env) r
-  createDirectoryIfMissing True rdir
-  tokenR <- try (B.readFile (reToken env))
-  case tokenR of
-    Left (e :: IOException) ->
-      pure (StartFailed ("RuntimeError: cannot read launch token: " ++ takeWhile (/= '\n') (show e)))
-    Right raw -> do
-      news <- newCandidates env
-      let token = BC.unpack (BC.filter (not . isSpace) raw)
-          userInbox = userInboxDir env
-      megane <- meganeCommand env
-      -- 候補を引く種。調べなおせるように、記録に書いておく（Codex の審査 C3：時計から取ると、25 分ごとに同じ値になった）
-      seed <- randomRIO (0, 1 :: Double)
-      runLog (reDir env) now ("抽候选的种子 " ++ show seed)
-      historyShown env now r seed lg (proposals defaultParams lg news seed)
-      pieces <- stagePieces env rdir
-      tameshi <- tameshiCommand env
-      let brief = briefText env megane seed now r lg news rdir
-                  ++ (if null pieces then "" else unlines ("書きかけ・置いてある思ひ草（作業場の 思ひ草/名前/ に、いまの稿と覚え書きを写してある）：" : [ "  ・ " ++ T.unpack pid ++ "（" ++ T.unpack title ++ "、" ++ (if st == Resting then "置いてある" else "書きかけ") ++ "）" | (pid, title, st) <- pieces ]))
-                  ++ "試し（作ったプログラムを閉じた箱の中で一度走らせる）：" ++ tameshi ++ " ファイル\n"
-      createDirectoryIfMissing True userInbox
-      writeFile (rdir </> "brief.md") brief
-      -- 一つ前のコマの足跡を previous.md として置く（続きを読めるように）
-      prev <- previousFootprint (reWork env) r
-      forM_ prev $ \src -> copyFile src (rdir </> "previous.md")
-      home <- getHomeDirectory
-      withFile (rdir </> "result.json") WriteMode $ \outH ->
-        withFile (rdir </> "stderr.log") WriteMode $ \errH -> do
-          envVars <- getEnvironmentPairs
-          let args = [ "-p", brief, "--output-format", "json", "--model", "opus", "--effort", "medium"
-                     , "--permission-mode", "dontAsk", "--tools", "Read,Write,WebFetch,WebSearch,Glob,Grep,Bash"
-                       -- 読めるのは作業場、前のコマの作業場、inboxだけ。書けるのは作業場だけ。道を限らない Read を許すと、
-                       -- 家の記録や会話の記録（とばりのものも）、令牌のファイルまで読めてしまう（2026-10-28 の自己点検で閉じた）。
-                       -- 「/」で始まる道の前にもう一つ「/」をつけると、絶対の道の決まりになる。Read の決まりは Glob と Grep にも効く
-                     , "--allowedTools", intercalate "," [ "Read(/" ++ rdir ++ "/**)", "Read(/" ++ (reWork env </> "runs") ++ "/**)"
-                                                       , "Read(/" ++ userInbox ++ "/**)", "Edit(/" ++ rdir ++ "/**)"
-                                                       , "WebFetch", "WebSearch", "Bash(" ++ megane ++ " *)", "Bash(" ++ tameshi ++ " *)" ]
-                     , "--add-dir", userInbox, reWork env </> "runs", "--max-turns", "60", "--strict-mcp-config"
-                     , "--append-system-prompt-file", reTejun env ]
-              cp = (proc (home </> ".local" </> "bin" </> "claude") args)
-                     { cwd = Just rdir
-                     , env = Just (("CLAUDE_CODE_OAUTH_TOKEN", token) : ("LANG", "en_US.UTF-8") : filter ((`notElem` ["CLAUDE_CODE_OAUTH_TOKEN", "LANG"]) . fst) envVars)
-                     , std_in = NoStream, std_out = UseHandle outH, std_err = UseHandle errH }
-          startChild cp
+  made <- try (createDirectory rdir)
+  case made of
+   Left e | isAlreadyExistsError e -> pure (StartFailed ("RuntimeError: run directory already exists, not reused: " ++ rdir))
+          | otherwise -> ioError e
+   Right () -> do
+    tokenR <- try (B.readFile (reToken env))
+    case tokenR of
+      Left (e :: IOException) ->
+        pure (StartFailed ("RuntimeError: cannot read launch token: " ++ takeWhile (/= '\n') (show e)))
+      Right raw -> do
+        news <- newCandidates env
+        let token = BC.unpack (BC.filter (not . isSpace) raw)
+            userInbox = userInboxDir env
+        megane <- meganeCommand env
+        seed <- randomRIO (0, 1 :: Double)
+        runLog (reDir env) now ("抽候选的种子 " ++ show seed)
+        historyShown env now r seed lg (proposals defaultParams lg news seed)
+        (pieces, unreadable) <- stagePieces env now rdir
+        tameshi <- tameshiCommand env
+        nemo <- nemonogatariDir
+        zaiko <- if null nemo then pure "" else nemonogatariZaiko env now
+        let brief = briefText env megane seed now r lg news rdir
+                    ++ (if null nemo then "" else "Story adapter: " ++ zaiko ++ "\n")
+                    ++ (if null pieces then "" else unlines ("書きかけ・置いてある思ひ草（作業場の 思ひ草/名前/ に、いまの稿と覚え書きを写してある）：" : [ "  ・ " ++ T.unpack pid ++ "（" ++ T.unpack title ++ "、" ++ (case st of { Resting -> "置いてある"; Writing -> "書きかけ"; _ -> "ねものがたり。検査で戻った" }) ++ "）" | (pid, title, st) <- pieces ]))
+                    ++ (if null unreadable then "" else "いまは元が読めない思ひ草（直るまで、この名前では書かない）：" ++ intercalate "、" (map T.unpack unreadable) ++ "\n")
+                    ++ "試し（作ったプログラムを閉じた箱の中で一度走らせる）：" ++ tameshi ++ " ファイル\n"
+        createDirectoryIfMissing True userInbox
+        writeFile (rdir </> "brief.md") brief
+        prev <- previousFootprint (reWork env) r
+        forM_ prev $ \src -> copyFile src (rdir </> "previous.md")
+        home <- getHomeDirectory
+        client <- fromMaybe (home </> ".local" </> "bin" </> "claude") <$> lookupEnv "HIKARU_CLAUDE_BIN"
+        withFile (rdir </> "result.json") WriteMode $ \outH ->
+          withFile (rdir </> "stderr.log") WriteMode $ \errH -> do
+            envVars <- getEnvironmentPairs
+            let args = [ "-p", brief, "--output-format", "json", "--model", "opus", "--effort", "medium"
+                       , "--permission-mode", "dontAsk", "--tools", "Read,Write,WebFetch,WebSearch,Glob,Grep,Bash"
+                       , "--allowedTools", intercalate "," [ "Read(/" ++ rdir ++ "/**)", "Read(/" ++ (reWork env </> "runs") ++ "/**)"
+                                                         , "Read(/" ++ userInbox ++ "/**)", "Edit(/" ++ rdir ++ "/**)"
+                                                         , "WebFetch", "WebSearch", "Bash(" ++ megane ++ " *)", "Bash(" ++ tameshi ++ " *)" ]
+                       , "--add-dir", userInbox, reWork env </> "runs", "--max-turns", "60", "--strict-mcp-config"
+                       , "--append-system-prompt-file", reTejun env ]
+                cp = (proc client args)
+                       { cwd = Just rdir
+                       , env = Just (("CLAUDE_CODE_OAUTH_TOKEN", token) : ("LANG", "en_US.UTF-8") : filter ((`notElem` ["CLAUDE_CODE_OAUTH_TOKEN", "LANG"]) . fst) envVars)
+                       , std_in = NoStream, std_out = UseHandle outH, std_err = UseHandle errH }
+            startChild cp
 
 -- A child without a usable PID still belongs to this invocation. Reap it before
 -- reporting failure; cleanup errors propagate instead of claiming it is gone.
@@ -589,7 +525,53 @@ startChild cp = do
           pure (StartFailed "RuntimeError: child process PID is unavailable")
         Right (Just pid) -> pure (ChildStarted ph pid)
 
--- | いまの運行より前で、足跡を残した最後の運行の footprint.md。
+--
+
+callUkeire :: RunEnv -> UTCTime -> [String] -> IO (Maybe String)
+callUkeire env now args = do
+  nemo <- nemonogatariDir
+  r <- try (readCreateProcessWithExitCode (proc (nemo </> "bin" </> "ukeire") args) { cwd = Just nemo } "")
+  case r of
+    Left (e :: IOException) -> do
+      runLog (reDir env) now "Story adapter unavailable or failed"
+      pure Nothing
+    Right (ExitSuccess, out, _) -> pure (Just (trimEnd out))
+    Right (ExitFailure c, out, err) -> do
+      runLog (reDir env) now "Story adapter unavailable or failed"
+      pure Nothing
+  where trimEnd = reverse . dropWhile isSpace . reverse
+
+nemonogatariZaiko :: RunEnv -> UTCTime -> IO String
+nemonogatariZaiko env now = fromMaybe "（手持ちは分からなかった）" <$> callUkeire env now ["zaiko"]
+
+handOverStories :: RunEnv -> UTCTime -> Run -> [(MaterialId, Int)] -> IO ()
+handOverStories env now r kept = do
+  nemo <- nemonogatariDir
+  let rdir = runDirOf (reWork env) r
+  unless (null nemo) $ forM_ (map fst kept) $ \pid -> do
+    let name = T.unpack (materialText pid)
+    piece <- readPiece env (materialText pid)
+    case piece of
+      PieceLoaded o | textField "kind" o == Just "nemonogatari", textField "status" o == Just "done"
+                    , Just txt <- latestDraft o -> do
+        let file = "ねものがたり_渡す_" ++ name ++ ".txt"
+            title = fromMaybe (materialText pid) (textField "title" o)
+        B.writeFile (rdir </> file) (TE.encodeUtf8 txt)
+        out <- callUkeire env now ["uketoru", rdir, file, name, T.unpack title]
+        case out of
+          Just line -> runLog (reDir env) now "Story accepted"
+          Nothing -> do
+            createDirectoryIfMissing True (nemo </> "検査")
+            B.writeFile (nemo </> "検査" </> (name ++ ".txt")) (TE.encodeUtf8 (T.pack
+              "受け取る仕組みが動かなかった（稿の中身のせいではない）。稿はこのままでいい。もう一度 status を done にすれば、渡し直す。\n"))
+      _ -> pure ()
+  where
+    latestDraft o = case KM.lookup "drafts" o of
+      Just (A.Array ds) -> case reverse [ d | A.Object d <- foldr (:) [] ds ] of
+        (d : _) -> textField "text" d
+        [] -> Nothing
+      _ -> Nothing
+
 previousFootprint :: FilePath -> Run -> IO (Maybe FilePath)
 previousFootprint work r = do
   let RunId cur = runId r
@@ -613,8 +595,6 @@ getEnvironmentPairs = do
   pure [("HOME", home), ("PATH", path')]
 
 
--- now（話しているわたしのため） ---------------------------------------------------
-
 nowCmd :: IO ()
 nowCmd = do
   dir <- stateDir
@@ -623,7 +603,7 @@ nowCmd = do
   now <- zonedTimeToUTC <$> configuredNow
   dayStart <- dayStartOf now
   let work = dir </> "work"
-      env = RunEnv dir work config "" (home </> ".config" </> "hikaru" </> "claude" </> "oauth-token")
+      env = RunEnv dir work config "" (codeRoot config </> ".local" </> "config" </> "oauth-token")
       say = B.putStr . TE.encodeUtf8 . T.pack . (++ "\n")
       clock = clockJST
   period <- readPeriod now dir
@@ -647,7 +627,6 @@ nowCmd = do
     Left why -> say ("・いま：" ++ why)
     Right rf -> do
       case rsPhase (rfState rf) of
-        -- 何をしているか（読む・書く・作る）は、終わるまで分からない。当てない（Codex の審査 38）
         Running r -> do
           up <- maybe (pure False) (ownsPid (runDirOf work r)) (rfPid rf)
           say ("・いま：自分の時間の中（第 " ++ show (runSlot r) ++ " コマ、" ++ clock (runStartedAt r) ++ " から）"
@@ -662,7 +641,6 @@ nowCmd = do
         usedToday = if lgDayStart lg >= dayStart then dayUsed f else 0
     say ("・きょう読んだ換算：" ++ show (round usedToday :: Int) ++ " 分。疲れ（R）" ++ show2 (unitValue (fsR f))
          ++ maybe "" (\t -> if t > now then "。" ++ clock t ++ " まで休むことにしている" else "") (lgRestUntil lg))
-  -- 最後に終わったコマは、完了の記録（done.jsonl）から。途中の書き置きは使わない
   doneRaw <- missingAsNothing (B.readFile (dir </> "done.jsonl"))
   let lastDone = case doneRaw of
         Just b -> case [ o | l <- reverse (BC.lines b), Just (A.Object o) <- [A.decodeStrict l] ] of { (o : _) -> Just o; [] -> Nothing }
@@ -686,25 +664,33 @@ nowCmd = do
       unless (null (names "materials")) $ say ("　読んだもの：" ++ intercalate "、" (names "materials"))
       unless (null (names "works")) $ say ("　書いた・作ったもの：" ++ intercalate "、" (names "works"))
       unless (null (txt "bookmark")) $ say ("・しおり：" ++ txt "bookmark")
-  -- 思ひ草（書いたもの・作ったもの）の一覧
-  pieces <- mapPieces env $ \o ->
-    pure [ (pid, fromMaybe pid (textField "title" o), pieceStatusOf (fromMaybe "writing" (textField "status" o)), nd)
-         | Just pid <- [textField "id" o]
-         , let nd = case KM.lookup "drafts" o of { Just (A.Array ds) -> length ds; _ -> 0 } ]
+  pieces <- mapPieces env $ \entry -> pure $ case entry of
+    Left (name, why) -> [ T.unpack name ++ "：元が読めない（" ++ why ++ "）" ]
+    Right o -> [ T.unpack pid ++ "：" ++ T.unpack (fromMaybe pid (textField "title" o)) ++ "、"
+                 ++ T.unpack (pieceStatusWord (pieceStatusOf (fromMaybe "writing" (textField "status" o)))) ++ "、" ++ show nd ++ " 稿"
+               | Just pid <- [textField "id" o]
+               , let nd = case KM.lookup "drafts" o of { Just (A.Array ds) -> length ds; _ -> 0 } ]
   unless (null pieces) $ do
     say "・思ひ草（書いたもの・作ったもの。中身は .tools/bin/fuutou show omoigusa:名前）："
-    forM_ pieces $ \(pid, title, st, nd) ->
-      say ("　　" ++ T.unpack pid ++ "：" ++ T.unpack title ++ "、" ++ T.unpack (pieceStatusWord st) ++ "、" ++ show nd ++ " 稿")
+    forM_ pieces $ \line -> say ("　　" ++ line)
+  waiting <- waitingPieces env
+  unless (null waiting) $ say ("・まだ思ひ草にしまえていない稿（わけは run.log に）："
+    ++ intercalate "、" (concatMap (\w -> case w of
+         Queued r ids -> [ T.unpack (materialText pid) ++ "（" ++ clockJST (runStartedAt r) ++ " のコマ）" | pid <- ids ]
+         Unclear n why ids -> [ "運行 " ++ show n ++ " の控え（" ++ why ++ "。待たせている篇：" ++ intercalate "、" (map (T.unpack . materialText) ids) ++ "）" ]) waiting))
+  unreadable <- unreadableFootprintMarks env
+  unless (null unreadable) $ say ("・まだみちくさに書けていない足跡のうち、控え（footprint.pending）が読めない運行：" ++ intercalate "、" (map show unreadable)
+    ++ "（控えの形は「何コマめ 始まりの時刻」。直せば、次の分に書く）")
   hd <- houseDayOf now
   say ("・足跡の全文：.tools/bin/fuutou show michikusa:" ++ formatTime defaultTimeLocale "%Y-%m-%d" (houseDayDate hd))
   where
     isOpen (PeriodOpen _) = True
     isOpen _ = False
     show2 x = show (fromIntegral (round (x * 100) :: Int) / 100 :: Double)
-    kindWord OutingSession = "ユーザーが出かけているあいだ"
-    kindWord MorningSession = "朝、ユーザーより先に起きて"
-    kindWord (MarkedSession Home) = "家で、それぞれ自分のこと"
-    kindWord (MarkedSession (Out w)) = "外で待ちながら" ++ (if T.null w then "" else "（" ++ T.unpack w ++ "）")
+    kindWord OutingSession = "留守のあいだ"
+    kindWord MorningSession = "朝のひととき"
+    kindWord (MarkedSession Home) = "家で、それぞれの時間"
+    kindWord (MarkedSession (Out w)) = "外での待ち時間" ++ (if T.null w then "" else "（" ++ T.unpack w ++ "）")
     endedWord SaidEnough = "きょうはもう十分"
     endedWord HardCap = T.pack (kanjiNum (pMaxSlots defaultParams) ++ "コマ全部使った")
     endedWord NoDelivery = "二コマ続けて、何も残せなかった"
@@ -714,25 +700,28 @@ nowCmd = do
     kanjiNum n = fromMaybe (show n) (lookup n (zip [1 ..] ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"]))
 -- status -----------------------------------------------------------------------
 
-status :: IO ()
-status = do
+status :: Bool -> IO ()
+status full = do
   dir <- stateDir
   let showFile name render = do
         r <- missingAsNothing (B.readFile (dir </> name))
         case r of
           Nothing -> putStrLn (name ++ "：（还没有）")
           Just bytes -> render bytes
-  forM_ ["state.json", "talk.json", "presence.json", "runner.json", "engine.json"] $ \name ->
+  notice <- H.healthStatus
+  B.putStr (TE.encodeUtf8 ("======== 時守の状態 ========\n\n"
+    <> (if T.null notice then "止まったことも、自分で立ち直ったことも、記録にありません。\n" else notice) <> "\n"))
+  forM_ ["state.json", "talk.json", "presence.json", "runner.json"] $ \name ->
     showFile name $ \bytes -> B.putStr (TE.encodeUtf8 (T.pack (name ++ "：")) <> bytes <> "\n")
+  showFile "engine.json" $ \bytes ->
+    if full then B.putStr (TE.encodeUtf8 "engine.json：" <> bytes <> "\n")
+    else putStrLn ("engine.json：（" ++ show (B.length bytes) ++ " バイト。中身は hikaru-owntime status --full）")
   forM_ [("dryrun.log", 20), ("run.log", 10), ("trouble.log", 5)] $ \(name, n) ->
     showFile name $ \bytes -> do
       putStrLn (name ++ "：")
       let rows = filter (not . B.null) (BC.split '\n' bytes)
       forM_ (drop (length rows - n) rows) BC.putStrLn
-  notice <- H.healthStatus
-  unless (T.null notice) $ B.putStr (TE.encodeUtf8 ("\n======== 時守の状態 ========\n\n" <> notice))
 
--- | 見張りの状態から、時段。
 periodOf :: TriggerState -> Period
 periodOf ts = case tsSession ts of
   Nothing -> PeriodClosed
@@ -740,8 +729,6 @@ periodOf ts = case tsSession ts of
     let key = SegKey (sessSince sess) (sessKind sess)
     in if isJust (sessPaused sess) then PeriodPaused key else PeriodOpen key
 
--- | 見張りの許可。読めない、見張りが五分以上確かめていない（止まっている、こけ続けている）、確かめた時刻が二分以上
--- 先、のどれかなら「分からない」（走っているものは止め、新しくは起こさず、段は終えない。2026-10-28、Codex の審査 A4・再審査 3）。
 readPeriod :: UTCTime -> FilePath -> IO Period
 readPeriod now dir = do
   l <- loadParsed parseState (dir </> "state.json")
@@ -751,11 +738,9 @@ readPeriod now dir = do
     Bad _ -> withLock (dir </> "check.lock") $
       fresh <$> loadHealing H.Run dir now (dir </> "state.json") parseState initialTrigger LastGood
   where
-    -- 読めない、古い、先の時刻：分からない。閉じたことにはしない（段を終えてしまうから。Codex の再審査 3）
     fresh ts = case tsLastCheck ts of
       Just t | diffUTCTime now t <= 300 && diffUTCTime t now <= 120 -> periodOf ts
       _ -> PeriodUnknown
-
 
 
 writeRunner :: FilePath -> RunnerFile -> IO ()

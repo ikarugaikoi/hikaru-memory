@@ -26,6 +26,19 @@ def validate(config):
             if not key or key in seen:
                 raise ValueError("privacy phrases must be distinct after punctuation normalization")
             seen.add(key)
+    devices = config.get("devices", {})
+    if not isinstance(devices, dict) or type(devices.get("enabled",False)) is not bool:
+        raise ValueError("devices.enabled must be boolean")
+    region = devices.get("region_prefix", "region")
+    if not isinstance(region, str) or not 1 <= len(region.strip()) <= 64 or region != region.strip() or not region.isprintable():
+        raise ValueError("devices.region_prefix must be 1–64 printable characters without surrounding spaces")
+    adapters = devices.get("adapters", {})
+    if not isinstance(adapters, dict):
+        raise ValueError("devices.adapters must be an object")
+    for name, argv in adapters.items():
+        if (name not in {"akari","mezamashi","nemonogatari"} or not isinstance(argv,list)
+                or not all(isinstance(a,str) and a for a in argv) or (argv and not Path(argv[0]).is_absolute())):
+            raise ValueError("Use a device name and an argv array starting with an absolute executable")
     weather = config.get("weather", {})
     enabled = weather.get("enabled", False)
     if not isinstance(enabled, bool):

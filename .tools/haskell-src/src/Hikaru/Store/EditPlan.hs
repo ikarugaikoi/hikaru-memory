@@ -4,7 +4,7 @@ module Hikaru.Store.EditPlan
   ( Fingerprint(..), VersionConflict(..), VersionMatch, matchVersion, conflictText
   , Force(..), ContentProblem(..), ContentReview(..), ContentFailure, ContentPermit
   , lengthReview, reviewContent, forceContent, failureText, permittedPlain, contentWarnings, forcedNotices
-  , closeActions, closeWrite, openActions, reopenActions, cleanupActions, joinedPlain
+  , closeActions, closeWrite, openActions, Keep(..), reopenKeep, reopenActions, cleanupActions, joinedPlain
   ) where
 
 import Data.Text (Text)
@@ -80,9 +80,23 @@ closeWrite VersionMatch permit target = prepareWrite target (permittedPlain perm
 openActions :: WorkFile -> WorkFile -> WorkFile -> Plain -> [Action progress]
 openActions plain base mine text = [WriteWork plain text, WriteWork base text, RemoveWork mine]
 
-reopenActions :: WorkFile -> WorkFile -> WorkFile -> WorkFile -> Plain -> Plain -> Fingerprint -> [Action progress]
-reopenActions mine plain base sha old latest (Fingerprint fingerprint) =
-  [WriteWork mine old, WriteWork plain latest, WriteWork base latest, WriteWork sha (Plain fingerprint)]
+-- | Where reopen keeps the draft before replacing it. A version an earlier
+-- reopen kept is never replaced: the first keeps the draft as .mine.md; a
+-- repeated one keeps it as a new copy, unless it is still the base it was
+-- given (nothing done since), when there is nothing new to keep.
+data Keep = KeepAsMine | KeepNothing | KeepAsCopy deriving (Eq, Show)
+
+reopenKeep :: Bool -> Maybe Plain -> Plain -> Keep
+reopenKeep earlierKept base own
+  | not earlierKept = KeepAsMine
+  | fmap plainText base == Just (plainText own) = KeepNothing
+  | otherwise = KeepAsCopy
+
+-- The kept draft is created before the draft is replaced.
+reopenActions :: Maybe WorkFile -> WorkFile -> WorkFile -> WorkFile -> Plain -> Plain -> Fingerprint -> [Action progress]
+reopenActions kept plain base sha old latest (Fingerprint fingerprint) =
+  [CreateWork file old | Just file <- [kept]]
+  ++ [WriteWork plain latest, WriteWork base latest, WriteWork sha (Plain fingerprint)]
 
 cleanupActions :: [WorkFile] -> [Action progress]
 cleanupActions = map RemoveWork

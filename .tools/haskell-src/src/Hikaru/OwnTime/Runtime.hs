@@ -26,8 +26,8 @@ import Hikaru.Sealed (Plain(..), SealError(..), sealedBytes, unsealBytes)
 import qualified Hikaru.Store.Coordinator as Store
 import Hikaru.Store.Environment (configuredStore)
 import Hikaru.Store.Sealed (sealText)
-import System.Directory (createDirectoryIfMissing, getHomeDirectory)
-import System.Environment (lookupEnv)
+import System.Directory (createDirectoryIfMissing)
+import System.Environment (lookupEnv, getExecutablePath)
 import System.Exit (exitFailure)
 import System.FilePath ((</>), takeDirectory)
 import System.Posix.Files (getFileStatus, isDirectory)
@@ -38,11 +38,11 @@ import Hikaru.OwnTime.Files
 
 dokoFile :: IO FilePath
 dokoFile = do
-  home <- getHomeDirectory
-  fromMaybe (home </> ".local" </> "state" </> "hikaru" </> "doko.json") <$> lookupEnv "HIKARU_DOKO_FILE"
+  home <- (takeDirectory . takeDirectory . takeDirectory) <$> getExecutablePath
+  fromMaybe (home </> ".local" </> "state" </> "doko.json") <$> lookupEnv "HIKARU_DOKO_FILE"
 
 homeWifi :: IO T.Text
-homeWifi = maybe "uchi" T.pack <$> lookupEnv "HIKARU_HOME_WIFI"
+homeWifi = maybe "" T.pack <$> lookupEnv "HIKARU_HOME_WIFI"
 
 -- | ファイルが、ない／読めた／読めない（壊れている）。ないことと読めないことは分ける。
 data Load a = Absent | Got a | Bad String
@@ -119,7 +119,6 @@ withRunRecord env path action = do
   Store.withRecordLock store False path (const (action store))
 
 -- | ない／読めた／読めない（封が解けない、JSON でない）を分ける。読めないものを「ない」として上書きしないため
--- （2026-10-28、Codex の審査 38）。
 data PieceRead = PieceMissing | PieceLoaded A.Object | PieceBroken String
 
 readSealedJson :: FilePath -> IO PieceRead

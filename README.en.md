@@ -20,6 +20,8 @@ This repository contains sanitized source, blank configuration, and integration 
 
 ## Latest update
 
+**2026-12-20 · Memory sources and devices**　Reopen an original conversation, inspect revisit counts and preserve edits after a conflict. [Integration guide](docs/en/update.md) · [Seven everyday scenes](docs/en/devices.md)
+
 **2026-12-19 · Evaluating memory**　Would you choose the same reply after reading a later correction? We kept the replies fixed and varied what the judge could see. The study separates factual support from conversational preference. [Results and offline checks](experiments/2026-12-19/README.en.md)
 
 **2026-11-04 · Feedback on repeated expressions**: An optional mechanism shows the model how recently it has used names, aliases, and recurring phrases, helping it decide whether to mention something again, rephrase it, act on it, or leave it unspoken. Integration templates and a measurement script are included. [Details](docs/en/voice-feedback.md)

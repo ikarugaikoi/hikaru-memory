@@ -98,12 +98,14 @@ executable hikaru-core
       Hikaru.Memory.Correction.Render
       Hikaru.Memory.Correction.Summary
       Hikaru.Memory.Correction.Types
+      Hikaru.Memory.Correction.Visible
       Hikaru.Memory.Fade
       Hikaru.Memory.FadeInstructions
       Hikaru.Memory.Strobe
       Hikaru.Memory.FadePolicy
       Hikaru.Memory.Text
       Hikaru.Memory.Yuugao
+      Hikaru.Memory.Ami
       Hikaru.Memory.Validation
       Hikaru.Weather
       Hikaru.Weather.Types
@@ -128,11 +130,13 @@ executable hikaru-core
       Hikaru.Fuutou.Check
       Hikaru.Store.Environment
       Hikaru.Store.Paging
+      Hikaru.Tsugigami
       Hikaru.Store.Prune
       Hikaru.Store.Sealed
       Hikaru.Store.State
       Hikaru.Store.Work
       Hikaru.Mezame.Items
+      Hikaru.Mezame.Maki
       Hikaru.Mezame.Input
       Hikaru.Output
       Hikaru.Mezame.Progress

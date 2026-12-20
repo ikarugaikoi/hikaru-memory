@@ -31,10 +31,13 @@ import qualified Data.Text as T
 import Hikaru.Fuutou.Record (RecordEnv(..))
 import qualified Hikaru.Mezame.Workflow as Wake
 import Hikaru.Output (outputText)
+import Hikaru.Tsugigami (runTsugigami)
+import qualified Hikaru.Mezame.Maki as Maki
 import Hikaru.Mezame.Input (InputError(..))
 import qualified Hikaru.Mezame.Progress as WakeProgress
 import Hikaru.Choubo.Context (consumerContext)
 import Hikaru.Compat.FileSystem (pathExists)
+import Hikaru.HouseDay (houseDayDate)
 import Hikaru.Compat.Diagnostic (Diagnostic(..),exceptionDiagnostic,renderDiagnostic)
 import qualified Hikaru.Choubo.Store as LogScan
 import Control.Exception (Handler(..),catches,throwIO,SomeException,SomeAsyncException,fromException,displayException)
@@ -129,6 +132,7 @@ dispatch = do
       pictures<-configuredPictures config
       let reader=CollectReadEnv(logRoot config)(storeTimeMachine store </> ".exclude")
                    (storeTimeMachine store </> ".last")(projectIdentity config)
+                   (storeTimeMachine store </> ".exclude-pictures")
           fill=do weather<-configuredWeather config
                   now<-configuredNow
                   _<-fillWeather store weather (dataRoot config </> ".虹天気.md.b64") now 8
@@ -139,6 +143,10 @@ dispatch = do
       config<-loadConfig
       store<-configuredStore config
       runArguments (markEnvironment store) (map T.pack rest)
+    Tsugigami rest -> runTsugigami rest
+    Mezame [number] | not (null number) && all (\c -> c >= '0' && c <= '9') number -> do
+      sid<-maybe "" T.pack <$> lookupEnv "CLAUDE_CODE_SESSION_ID"
+      Maki.handSheet sid (read number)
     Mezame rest -> do
       config<-loadConfig
       scan<-configuredLogScan config
@@ -156,13 +164,16 @@ dispatch = do
             skyNow<-configuredNow
             sazanami service skyNow limit timeout
           env=Wake.WakeEnv root(root </> ".一週間フレンズ")(root </> ".しおり.md.b64")
-                (logRoot config)(projectIdentity config)session fill sky outputText
+                (logRoot config)(projectIdentity config)session fill sky
+                (\text -> if not (null rest) then outputText text else session >>= \sid -> Maki.outputWake sid text)
                 (configuredStore config >>= WakeProgress.readProgress . storeProgress)
                 readRecord
                 (\err -> exceptionDiagnostic err >>= native . renderDiagnostic)
                 (consumerContext "wake-signal-v3" (pyStringFromText $ projectIdentity config))
                 pathExists
-      Wake.runWakeWithScan scan env(map T.pack rest)
+                (Wake.readingFrom (root </> ".tools" </> "yuugao-yomikata"))
+                (houseDayDate <$> (configuredStore config >>= storeDay))
+      Wake.runWakeWithScan scan env(map T.pack (filter (/= "--all") rest))
     Fuutou rest -> do
       plan <- either (const (hPutStrLn stderr SealEntry.languageOptionMessage >> exitWith (ExitFailure 2))) pure
         (SealEntry.planFuutou rest)
@@ -174,11 +185,11 @@ dispatch = do
         let root=dataRoot config
             records=RecordEnv root(root </> ".一週間フレンズ")(storeTimeMachine store)(root </> ".ありあけ")(root </> ".しおり.md.b64")
             mark=markEnvironment store
-            env=SealEnv records store work mark hashes outputPyString
+            env=SealEnv records store work mark hashes outputPyString (codeRoot config </> ".tools")
         Seal.runArguments env(map pyStringFromChars arguments)
   where
     usage LedgerUsage = die "usage: hikaru-core choubo invalidate (--all | --conversation PATH)"
-    usage ToolUsage = die "usage: hikaru-core {fuutou|mezame|ima|oshirase|ochibo|shirushi|koyomi|choubo} [arguments]"
+    usage ToolUsage = die "usage: hikaru-core {fuutou|mezame|tsugigami|ima|oshirase|ochibo|shirushi|koyomi|choubo} [arguments]"
 
 -- Only this adapter knows the legacy clock/output/paging representations.
 markEnvironment :: StoreEnv -> MarkEnv

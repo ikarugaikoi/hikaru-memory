@@ -4,7 +4,7 @@ module Hikaru.Memory.Fade
   ( Guard(..), FadeError(..), FadePlan, planFade, selectedDays
   , oldMarks, check, report ) where
 
-import Data.List (intercalate, isInfixOf, nub, sort, sortOn)
+import Data.List (dropWhileEnd, intercalate, isInfixOf, mapAccumL, nub, sort, sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Maybe (isJust)
@@ -42,8 +42,18 @@ planFade today doc = FadePlan doc . filter (not . null . snd) <$> mapM pick fadi
 
 selectedDays :: FadePlan -> [(Layer,[(Title,Int)])]
 selectedDays (FadePlan _ selected) = [(fromLayer step,days) | (step,days)<-selected]
-allowedTitles :: [(Step,[(Title,Int)])] -> S.Set String
-allowedTitles = S.fromList . concatMap (map (titleText . fst) . snd)
+-- | The old sections in order, each with whether the plan lists it. A title
+-- may stand twice in one layer: the plan takes sections from the top, so it is
+-- the section's place that is listed, never every section of that title.
+listedSections :: FadePlan -> [((Maybe Layer,Section),Bool)]
+listedSections (FadePlan old selected) = snd (mapAccumL step quota (locatedSections old))
+  where
+    quota = M.fromList [(fromLayer move,length days) | (move,days)<-selected]
+    -- Without layer headings every section belongs to the newest layer.
+    home layer = maybe (if null (layerHeadings old) then Just Konogoro else Nothing) Just layer
+    step left located@(layer,_) = case home layer >>= \l -> (l,) <$> M.lookup l left of
+      Just (l,n) | n>0 -> (M.insert l (n-1) left,(located,True))
+      _ -> (left,(located,False))
 
 kept :: Entry -> Bool
 kept entry = case entryMark entry of Kept _ -> True; Unmarked -> False; LegacyKeep -> False
@@ -58,38 +68,41 @@ hits :: [Guard] -> String -> [Guard]
 hits guard line = [g | g<-guard,nfc (guardClue g) `isInfixOf` nfc line,
                       not (any (\rid -> ("〔直 "++rid++"〕") `isInfixOf` line) (guardIds g))]
 
+-- A line is excused only where it stood: before the first section of the same
+-- layer, or in a section outside the plan with the same title, once for each
+-- time it stood there. A listed day left exactly as it was is not walked, once.
+-- Lines of a listed day are checked wherever they land, word for word or not;
+-- kept lines of the old document stay exempt.
 guarded :: FadePlan -> Strobe -> [Guard] -> Either FadeError [String]
-guarded (FadePlan old selected) new guard = do
-  (first,told) <- firstPass [] S.empty (map entryText (strobeLines new))
-  (second,_) <- secondPass [] told (locatedSections new)
-  pure (first++second)
+guarded plan@(FadePlan old _) new guard = walk [] S.empty stay (placed new)
   where
     key = squeeze . nfc
-    allowed = allowedTitles selected
-    was = S.fromList (map (key . entryText) (strobeLines old))
-    before = M.fromListWith (++) [(titleText (sectionTitle s),[(layer,sectionBody s)]) | (layer,s)<-locatedSections old]
-    firstPass result told [] = Right (reverse result,told)
-    firstPass result told (line:rest)
-      | null (key line) || S.member (key line) was = firstPass result told rest
+    marked = listedSections plan
+    listedOnes = [at | (at,True)<-marked]
+    others = [at | (at,False)<-marked]
+    place3 (layer,s) = (layer,titleText (sectionTitle s),sectionBody s)
+    placed doc = [(Left layer,e) | (layer,es)<-prefixes doc,e<-es]
+              ++ [(Right (titleText (sectionTitle s)),e) | (s,False)<-snd (mapAccumL leave (counts (map place3 listedOnes)) (locatedSections doc)),e<-sectionLines s]
+    -- Each listed section answers for one copy of itself, a second one is walked.
+    leave left at@(_,s) | count (place3 at) left>0 = (M.adjust (subtract 1) (place3 at) left,(s,True))
+                        | otherwise = (left,(s,False))
+    stay = M.fromListWith (M.unionWith (+)) $
+      [(Left layer,counts (map (key . entryText) es)) | (layer,es)<-prefixes old] ++
+      [(Right (titleText (sectionTitle s)),counts (map (key . entryText) (sectionLines s))) | (_,s)<-others]
+    fading = S.fromList [key (entryText e) | (_,s)<-listedOnes,e<-sectionLines s]
+    keptBefore = S.fromList [key (entryText e) | e<-strobeLines old,kept e]
+    walk result _ _ [] = Right (reverse result)
+    walk result told left ((place,entry):rest)
+      | null k || kept entry && S.member k keptBefore = walk result told left rest
+      | count k here>0 = walk result told (M.insert place (M.adjust (subtract 1) k here) left) rest
+      | S.member k fading = do
+          -- Baseline checks told after every item, including repeated clues.
+          (out,next) <- addHits result told line (hits guard line)
+          walk out next left rest
       | otherwise = do
           found <- mapM (message True line) (hits guard line)
-          firstPass (reverse found++result) (foldl' (\s g->S.insert (key line,guardClue g) s) told (hits guard line)) rest
-    secondPass result told [] = Right (reverse result,told)
-    secondPass result told ((layer,section):rest)
-      | S.notMember title allowed || (layer,body) `elem` M.findWithDefault [] title before = secondPass result told rest
-      | otherwise = do
-          (out,next) <- scan result told (sectionEntries section)
-          secondPass out next rest
-      where title=titleText (sectionTitle section); body=sectionBody section
-    scan result told [] = Right (result,told)
-    scan result told (entry:rest)
-      | null (key line) || kept entry = scan result told rest
-      | otherwise = do
-          let gs=filter (\g->S.notMember (key line,guardClue g) told) (hits guard line)
-          -- Baseline checks told after every item, including repeated clues.
-          (out,next) <- addHits result told line gs
-          scan out next rest
-      where line=rstrip (entryText entry)
+          walk (reverse found++result) told left rest
+      where line=rstrip (entryText entry); k=key line; here=M.findWithDefault M.empty place left
     addHits result told _ [] = Right (result,told)
     addHits result told line (g:rest)
       | S.member (key line,guardClue g) told = addHits result told line rest
@@ -109,11 +122,12 @@ count :: Ord a => a -> M.Map a Int -> Int
 count = M.findWithDefault 0
 
 check :: FadePlan -> Strobe -> [Guard] -> Either FadeError [String]
-check plan@(FadePlan old selected) new guard = do
+check plan@(FadePlan old _) new guard = do
   extras <- if null guard then Right [] else guarded plan new guard
-  pure (headingProblems++orderProblem++retained++duplicates++bodyProblems++moved++extras)
+  pure (headingProblems++orderProblem++leadProblems++retained++duplicates++bodyProblems++moved++extras)
   where
-    allowed = allowedTitles selected
+    others = [at | (at,False)<-listedSections plan]
+    sharedTitles = S.fromList [titleText (sectionTitle s) | ((_,s),True)<-listedSections plan]
     oldHeads = layerHeadings old
     newHeads = layerHeadings new
     headingProblems = concatMap checkHead layerOrder
@@ -123,14 +137,27 @@ check plan@(FadePlan old selected) new guard = do
     orderProblem = ["層の順序が崩れています（"++intercalate " → " (map layerName layerOrder)++"、の順）" | nub newHeads/=sort (nub newHeads)]
     os=sections old; ns=sections new
     oc=counts (map fst os); nc=counts (map fst ns)
-    newLines=S.fromList [squeeze (entryText e) | (_,s)<-locatedSections new,e<-sectionEntries s]
-    retained=[keepMark k++"の行が消えているか、変わっています: "++snip 24 line
-             | (_,s)<-locatedSections old,e<-sectionEntries s,Kept k<-[entryMark e],
-               let line=rstrip (entryText e),S.notMember (squeeze line) newLines]
+    -- Kept lines are counted over the whole document, wherever they stand. Only
+    -- a line that still reads as kept, by the same mark, answers for one.
+    retained=snd (foldl' keepLine (counts [(k,squeeze (entryText e)) | e<-strobeLines new,Kept k<-[entryMark e]],[]) (strobeLines old))
+    keepLine (left,probs) e = case entryMark e of
+      Kept k | count (k,squeeze line) left>0 -> (M.adjust (subtract 1) (k,squeeze line) left,probs)
+             | otherwise -> (left,probs++[keepMark k++"の行が消えているか、変わっています: "++snip 24 line])
+      _ -> (left,probs)
+      where line=rstrip (entryText e)
+    -- What stands before the first section (the file's own lines, and each
+    -- layer from its heading) is never on the list: it stays word for word.
+    leads doc=[(layer,dropWhileEnd null (dropWhile null (map (rstrip . entryText) es))) | (layer,es)<-prefixes doc]
+    leadProblems=snd (foldl' keepLead (counts (leads new),[]) (leads old))
+    keepLead (left,probs) item@(layer,block)
+      | count item left>0 = (M.adjust (subtract 1) item left,probs)
+      | otherwise = (left,probs++[maybe "ファイルの冒頭（最初の見出しより前）" (\l->"「# "++layerName l++"」の見出しから最初の「##」まで") layer
+                                  ++"が変わっています（ここは一字も変えない）"++concat [": "++snip 24 line | line<-take 1 lost]])
+      where after=concat [b | (y,b)<-leads new,y==layer]
+            lost=[line | line<-block,not (null line),line `notElem` after]
     duplicates=["見出し「"++title++"」が二つ以上あります" | (title,k)<-M.toAscList nc,k>1,k>count title oc]
-    bodyProblems=snd (foldl' checkBody (counts ns,[]) (map snd (locatedSections old)))
+    bodyProblems=snd (foldl' checkBody (counts ns,[]) (map snd others))
     checkBody (left,probs) section
-      | S.member title allowed = (left,probs)
       | count item left>0 = (M.adjust (subtract 1) item left,probs)
       | count title nc==0 = (left,probs++["「"++title++"」が消えています（薄めてよい日ではありません）"])
       | Monthly _ _ <- titlePeriod (sectionTitle section) =
@@ -140,13 +167,16 @@ check plan@(FadePlan old selected) new guard = do
       | count title nc<count title oc = (left,probs++["「"++title++"」が "++show (count title oc)++" つあったのに "++show (count title nc)++" つになっています（薄めてよい日ではありません）"])
       | otherwise = (left,probs++["「"++title++"」の本文が変わっています（薄めてよい日ではありません）"])
       where title=titleText (sectionTitle section); body=sectionBody section; item=(title,body)
-    ol=layered old; nl=layered new
-    was=counts [(l,t) | (l,t,_)<-ol]; now=counts [(l,t) | (l,t,_)<-nl]
+    ol=[(layer,titleText (sectionTitle s),sectionBody s) | (layer,s)<-others]; nl=layered new
+    -- A title that also has a listed section is followed by its body.
+    place (l,t,b) = (l,t,if S.member t sharedTitles then Just b else Nothing)
+    was=counts (map place ol); now=counts (map place nl)
+    anywhere t b = any (\(_,t2,b2)->t2==t && maybe True (==b2) b) nl
     nowOrder=nub [(l,t) | (l,t,_)<-nl]
-    sortKey ((layer,title),_)=(layer,title)
-    moved = if not (any (\(l,_,_)->isJust l) ol) then [] else
+    sortKey ((layer,title,_),_)=(layer,title)
+    moved = if not (any (\(l,_,_)->isJust l) (layered old)) then [] else
       ["「"++title++"」が別の層に移っています（「"++maybe "層の外" layerName layer++"」→ "++there layer title++"。薄めてよい日ではありません）"
-      | ((layer,title),k)<-sortOn sortKey (M.toList was),S.notMember title allowed,count title nc/=0,count (layer,title) now<k]
+      | (at@(layer,title,body),k)<-sortOn sortKey (M.toList was),anywhere title body,count at now<k]
     there layer title = let labels=["「"++layerName l++"」" | (Just l,t)<-nowOrder,t==title,Just l/=layer]
                         in if null labels then "層の外" else intercalate "、" labels
 
@@ -163,4 +193,6 @@ report (FadePlan doc selected) =
     note Mukashi=""
     headLine="ストロボメモリーの重さ："++intercalate "、" [layerName l++" "++comma (layerSize doc l)++" 字"++note l | l<-reverse layerOrder]++"。"
     block (step,pick) = ("\n「"++layerName (fromLayer step)++"」が重くなっています。古いほうから、次の日を「"++layerName (toLayer step)++"」に移してください（薄めてよいのは、この日だけ）：")
-                     : ["  ・"++titleText title++"（"++comma size++" 字）" | (title,size)<-pick]
+                     : ["  ・"++titleText title++"（"++comma size++" 字）"++which step i title | (i,(title,size))<-zip [0::Int ..] pick]
+    which step i title = let same=[j | (j,(t,_))<-zip [0..] (layerDays doc (fromLayer step)),titleText t==titleText title]
+      in if length same<2 then "" else "（同じ見出しが "++show (length same)++" つあるうちの、上から "++show (length (filter (<=i) same))++" つめだけ）"

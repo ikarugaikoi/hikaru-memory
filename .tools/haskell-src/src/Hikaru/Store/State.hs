@@ -7,7 +7,7 @@ module Hikaru.Store.State
   , initialProgress, decodeProgress, encodeProgress, preparedProgress
   , decodeAsked, encodeAsked, emptyAsked, statusAsked, rememberDiary
   , askedDays, askedDiary, askedLast, progressDiary, progressSeen, progressReadIds
-  , checkpoint, checkpointTime, behind, humanTime, stamp, rawBefore
+  , checkpoint, checkpointTime, behind, humanTime, stamp, rawBefore, readDays, writeDays
   , diaryBehind, advanceDiary, advanceShiori, advanceIndex, appendRead
   , decodeSessions, sessionsForRead, progressError, askedError, sessionsError
   ) where

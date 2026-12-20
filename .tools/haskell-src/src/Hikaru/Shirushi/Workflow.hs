@@ -159,12 +159,12 @@ runArguments env args = do
         now <- markNow env
         since <- require (resolveSince now Automatic)
         let repeatOptions = defaultRepeatOptions {repeatSince = maybe AllDates FromDay since}
-            fumi = filter ((== HumanSpeaker) . messageSpeaker) msgs
+            human = filter ((== HumanSpeaker) . messageSpeaker) msgs
             claude = filter ((== Claude) . messageSpeaker) msgs
         repetitions <- require (repeats now repeatOptions claude)
         sessions <- markLoadSessions env
         blocks <- require (P.chunks (gap opts) msgs)
-        results <- traverse (analyzeWithSessions env (seed opts) fumi repetitions sessions) blocks
+        results <- traverse (analyzeWithSessions env (seed opts) human repetitions sessions) blocks
         if asJson opts then say (toJson results) else do
           body <- require (render now results repetitions repeatOptions)
           markPage env body (page opts) >>= markOutput env

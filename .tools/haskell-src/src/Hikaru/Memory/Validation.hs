@@ -3,7 +3,7 @@
 -- in Store.Edit; this layer cannot bypass them, including with --force.
 module Hikaru.Memory.Validation
   ( ValidationEnv(..), correctionCheck, correctionGuards, readStrobe, requireFade
-  , readYuugao, requireCorrection, yuugaoGrown ) where
+  , readYuugao, requireCorrection, yuugaoGrown, yuugaoAmi, yuugaoVisible ) where
 import Control.Exception (throw)
 import Control.Monad (forM,unless)
 import qualified Data.Map.Strict as M
@@ -17,7 +17,9 @@ import qualified Hikaru.Memory.Fade as F
 import qualified Hikaru.Memory.Correction.Parse as P
 import qualified Hikaru.Memory.Correction.Check as C
 import qualified Hikaru.Memory.Correction.Annotate as A
+import qualified Hikaru.Memory.Correction.Visible as Visible
 import qualified Hikaru.Memory.Yuugao as Y
+import qualified Hikaru.Memory.Ami as Ami
 import Hikaru.Store.Sealed (readSealed)
 import System.IO.Error (catchIOError,isDoesNotExistError)
 
@@ -59,6 +61,14 @@ readYuugao = requireCorrection . Y.parseYuugao
 yuugaoGrown :: PyString -> PyString -> [PyString]
 yuugaoGrown old new = either (throw . userError . show) (map pyStringFromChars)
   (Y.grown <$> Y.parseYuugao (pyStringToChars old) <*> Y.parseYuugao (pyStringToChars new))
+
+yuugaoAmi :: PyString -> PyString -> [PyString]
+yuugaoAmi old new = either (throw . userError . show) (map pyStringFromChars)
+  (Ami.notices <$> (Ami.readAmi <$> Y.parseYuugao (pyStringToChars old)) <*> (Ami.readAmi <$> Y.parseYuugao (pyStringToChars new)))
+
+yuugaoVisible :: PyString -> PyString -> [PyString]
+yuugaoVisible old new = either (throw . userError . show) (map pyStringFromChars)
+  (Visible.visibilityNotices <$> Y.parseYuugao (pyStringToChars old) <*> Y.parseYuugao (pyStringToChars new))
 
 correctionCheck :: ValidationEnv -> Y.Yuugao -> IO ([String],[String])
 correctionCheck env input=do

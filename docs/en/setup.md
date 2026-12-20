@@ -2,6 +2,8 @@
 
 [中文](../setup.md) · **English** · [日本語](../ja/setup.md) · [Home](../../README.en.md)
 
+[Source lookup, revisits, time and device setup](update.md) · [Seven device examples](devices.md)
+
 ## Environment and scope
 
 Validated with macOS arm64, GHC 9.10.3, Cabal, Python 3.12.12, and Apple developer tools. `icucore`, several C compatibility functions, and sandboxing use macOS APIs. Other platforms require porting, including an equivalent sandbox.

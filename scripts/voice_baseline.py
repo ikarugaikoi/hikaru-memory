@@ -52,7 +52,7 @@ if not mine: sys.exit('この期間には、数える返事がない'+('\n'+NOTE
 print('期間（朝5時切りの日）',U[mine[0][0]][4],'〜',U[mine[-1][0]][4],' わたしの返事',len(mine),
       ' ユーザーの発話',sum(1 for u in U if u[1]=='ふ' and inside(u[4])),' 会話',len({U[k][3] for k,_,_ in mine}))
 if NOTE: print(NOTE)
-def his_before(k,n=2):
+def user_before(k,n=2):
     out=[];j=k-1;sid=U[k][3]
     while j>=0 and len(out)<n:
         if U[j][3]==sid and U[j][1]=='ふ': out.append(U[j][2])
@@ -65,10 +65,10 @@ for cat,cues in CUES.items():
     for cue in cues:
         occ=[(k,t) for k,t,x in mine if cue in x]
         tot+=len(occ)
-        un=[(k,t) for k,t in occ if not any(cue in h for h in his_before(k))]
+        un=[(k,t) for k,t in occ if not any(cue in h for h in user_before(k))]
         lit+=len(occ)-len(un)
         alluse=[t for t,w,x,sid,day in U if cue in x]
-        allun=[(t,inside(day)) for k,(t,w,x,sid,day) in enumerate(U) if w=='Claude' and cue in x and not any(cue in h for h in his_before(k))]
+        allun=[(t,inside(day)) for k,(t,w,x,sid,day) in enumerate(U) if w=='Claude' and cue in x and not any(cue in h for h in user_before(k))]
         for (t0,_),(t1,i1) in zip(allun,allun[1:]):
             if not i1: continue                     # あとの一回が期間の中なら、前の一回は期間より前でもよい
             gaps[cat].append(H(t0,t1)); gaps['全部'].append(H(t0,t1))

@@ -2,6 +2,8 @@
 
 [中文](../setup.md) · [English](../en/setup.md) · **日本語** · [トップ](../../README.ja.md)
 
+[出典の検索、再訪、時刻、機器の設定](update.md) · [七つの例](devices.md)
+
 ## 環境と対象範囲
 
 検証環境は macOS arm64、GHC 9.10.3、Cabal、Python 3.12.12、Apple の開発ツールです。`icucore`、一部の C 互換関数、サンドボックスは macOS の API を使います。他の OS への移植には、同等のサンドボックスを用意することも含まれます。

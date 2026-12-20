@@ -1,29 +1,28 @@
 #!/usr/bin/env python3
-"""Recent-expression feedback is provided separately by _tomonari_koe.py.
 
-Find overlapping rules across instruction files before adding another rule."""
+
 import ast
 import pathlib
 import re
 import sys
 
-sys.dont_write_bytecode = True  # ひかるの中に __pycache__ を作らない
+sys.dont_write_bytecode = True
 
 from _hk import ROOT, work_dir
 from _tool_data import read_protected_text as read_sealed, run_cli
 
-SKILL = ROOT / ".local" / "daily-review.md"
+SKILL = ROOT / ".local/daily-review.md"
 JP = re.compile(r"[぀-ヿ一-鿿]")
-PER_PLACE = 4          # 探すとき、同じ場所から並べる数の上限
-STRONG = 0.80          # これ以上は、ほぼ同じことを言っている
+PER_PLACE = 4
+STRONG = 0.80
 
 
-LABEL = re.compile(r"^([^\s:：。、「」（）()`]{1,12})[:：]\s*")      # 行の頭の「説明: 」「とばり：」のような見出しの語
+LABEL = re.compile(r"^([^\s:：。、「」（）()`]{1,12})[:：]\s*")
 
 
 def sents(text):
-    """文に分ける。行の頭の記号を落とし、「。」で切る。短すぎる切れ端と、かながほとんど無い行（命令だけの行）は捨てる。
-    行の頭に「説明: 」のような見出しの語があれば、その行のどの文にも付ける（切ったあとの文が、何についての決まりかを失わないように）。"""
+
+
     out = []
     for line in text.split("\n"):
         line = re.sub(r"^[\s\-・*#>]+", "", line).strip()
@@ -37,13 +36,13 @@ def sents(text):
 
 
 def head(text, mark):
-    """記録の冒頭（mark の前まで）。mark が無ければ、何も返さない（項目のほうまで巻きこまないように）。"""
+
     i = text.find(mark)
     return text[:i] if i >= 0 else ""
 
 
 def places():
-    """[(場所の種類, 場所の名, 文)]。種類は C A O Y S H T の一字（同じ種類どうしは、--all では比べない）。"""
+
     items = []
 
     def add(kind, where, text):
@@ -84,6 +83,9 @@ def places():
         native.setdefault(where, []).append(text)
     for where, texts in native.items():
         add("T", where, "\n".join(texts))
+    for p in sorted((ROOT / ".tools" / "tebiki").glob("*.md")):
+        add("B", "手引き " + p.name, p.read_text(encoding="utf-8"))
+
     return items
 
 
@@ -97,8 +99,8 @@ def overlap(a, b):
 
 
 def embed(texts):
-    """埋め込み（正規化した行列）。モデルが使えなければ例外。
-    探す文も、記録の文と同じ側（passages）で埋め込む。問いと答えではなく、文と文の近さを見たいので（問いの側で埋め込むと、近さが低く出る）。"""
+
+
     import numpy as np
     import _embed
     v = _embed.Embedder().passages(texts)
@@ -108,10 +110,10 @@ def embed(texts):
 def search(queries, top):
     items = places()
     V = embed([s for _, _, s in items])
-    queries = [q for x in queries for q in (sents(x) or [x])]      # 長い文は、こちらも文に分けて、それぞれで探す
+    queries = [q for x in queries for q in (sents(x) or [x])]
     Q = embed(queries) if V is not None else None
-    # 文だけで比べるのと、場所の名を頭に付けて比べるのと、両方で見て、近いほうを取る。
-    # 「夕顔の説明は…」のように探す文に記録の名が入っていると、記録の冒頭の文（「説明：…」。名は入っていない）が遠く出るので。
+
+
     W = embed([f"{where}：{s}" for _, where, s in items]) if Q is not None else None
     qg = [grams(q) for q in queries]
     scored = []
@@ -119,8 +121,8 @@ def search(queries, top):
         g = grams(s)
         ov = max(overlap(g, x) for x in qg)
         cos = max(float((V[i] @ Q.T).max()), float((W[i] @ Q.T).max()) if W is not None else 0.0) if Q is not None else None
-        same = cos is not None and (cos >= STRONG or (cos >= 0.72 and ov >= 0.55))     # --all で束にするのと同じ線
-        rank = (cos + 0.25 * ov) if cos is not None else ov                           # 並べる順は、意味に字を少し足す
+        same = cos is not None and (cos >= STRONG or (cos >= 0.72 and ov >= 0.55))
+        rank = (cos + 0.25 * ov) if cos is not None else ov
         scored.append((rank, cos, ov, same, where, s))
     scored.sort(key=lambda r: -r[0])
     shown, per = [], {}
@@ -204,7 +206,7 @@ def main():
     elif a:
         search(a, top)
     else:
-        sys.exit(__doc__)
+        sys.exit("Usage: tomonari [--top N] [--cos SCORE] WORD ... | --all")
 
 
 if __name__ == "__main__":

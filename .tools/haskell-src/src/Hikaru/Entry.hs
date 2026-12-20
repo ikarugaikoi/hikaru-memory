@@ -6,7 +6,7 @@ import System.FilePath (takeFileName)
 data Invocation
   = Ima | Oshirase
   | Koyomi [String] | Ochibo [String] | Shirushi [String]
-  | Mezame [String] | Fuutou [String]
+  | Mezame [String] | Fuutou [String] | Tsugigami [String]
   | InvalidateAll | InvalidateConversation FilePath
   deriving (Eq, Show)
 
@@ -28,6 +28,7 @@ parseInvocation program args = case takeFileName program of
       "shirushi" -> Right (Shirushi rest)
       "mezame" -> Right (Mezame rest)
       "fuutou" -> Right (Fuutou rest)
+      "tsugigami" -> Right (Tsugigami rest)
       "choubo" -> case rest of
         ["invalidate", "--all"] -> Right InvalidateAll
         ["invalidate", "--conversation", path] -> Right (InvalidateConversation path)

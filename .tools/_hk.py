@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Shared paths, archive exclusion rules, sealed text I/O and session metadata."""
+
 import sys
 
-sys.dont_write_bytecode = True  # ひかるの中に __pycache__ を作らない
+sys.dont_write_bytecode = True
 
 import base64
 import hashlib
@@ -21,17 +21,17 @@ HIKARU = str(ROOT)
 PROJECTS = Path(os.environ.get("HIKARU_LOG_ROOT", ROOT / ".local" / "logs"))
 TM = ROOT / ".タイムマシン"
 DIARY = ROOT / ".一週間フレンズ"
-AN = ROOT / ".ありあけ"            # 会話にしるしをつけて読んだ記録
-PIC = ROOT / ".おしばな"           # ユーザーが会話で送った画像
-SHIORI = ROOT / ".しおり.md.b64"   # まだ聞いていないこと、まだ入れていない候補
-BAK = ROOT / ".tools" / "bak"      # 書き換える前の版。日付のフォルダに、その日最初の書き換えの前の版だけ。7 日で消す
+AN = ROOT / ".ありあけ"
+PIC = ROOT / ".おしばな"
+SHIORI = ROOT / ".しおり.md.b64"
+BAK = ROOT / ".tools" / "bak"
 LOCKS = ROOT / ".tools" / "locks"
-PROGRESS = TM / ".progress.json"   # 朝の仕事の進捗（日付・時刻・ひととき ID だけ）
-SESSIONS = TM / ".sessions.json"   # 会話の短い名 → 完全な sessionId
+PROGRESS = TM / ".progress.json"
+SESSIONS = TM / ".sessions.json"
 JST = timezone(timedelta(hours=9))
 WD = "月火水木金土日"
-PAGE_BYTES = 16000   # これより大きい出力は、ページに分けて表示する
-DAY_START = 5        # ユーザーの一日は朝 5 時から
+PAGE_BYTES = 16000
+DAY_START = 5
 BAK_KEEP_DAYS = 7
 
 # Generated locally from settings.local.json by scripts/configure.py.
@@ -44,7 +44,7 @@ try:
 except (OSError, ValueError, KeyError) as error:
     raise RuntimeError("Run scripts/configure.py with your local settings before using Hikaru") from error
 TOBARI_PUNCTUATION = "、。，．？?,.｡､"
-START, END = TOBARI_PHRASES[0]  # 以前からの呼び出し用。判定には classify_phrase を使う。
+START, END = TOBARI_PHRASES[0]
 
 
 def normalize_phrase(text):
@@ -57,7 +57,7 @@ _PHRASE_ENDS = frozenset(normalize_phrase(b) for _, b in TOBARI_PHRASES)
 
 
 def classify_phrase(text):
-    """一言全体を見る。戻り値は start / end / None。途中の空白や文字は変えない。"""
+
     normalized = normalize_phrase(text)
     if normalized in _PHRASE_STARTS:
         return "start"
@@ -68,28 +68,24 @@ def classify_phrase(text):
 EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
 
 
-# ---------- 日 ----------
-
 def hikaru_day(dt):
-    """ユーザーにとっての、その時刻の「日」。朝 5 時で切る（夜中の 0 時すぎは、まだ前の日）。"""
+
     return (dt.astimezone(JST) - timedelta(hours=DAY_START)).date()
 
 
 def entry_datetime(day, hh, mm, ss=0):
-    """タイムマシンのファイル（日 = hikaru_day）に書かれた時刻から datetime を作る。5 時前は翌暦日の未明。"""
+
     d = day + timedelta(days=1) if hh < DAY_START else day
     return datetime(d.year, d.month, d.day, hh, mm, ss, tzinfo=JST)
 
 
-# ---------- 封 ----------
-
 def read_sealed(path):
-    """封（base64）を解読して文字列で返す。"""
+
     return base64.b64decode(Path(path).read_bytes()).decode("utf-8")
 
 
 def write_sealed(path, text):
-    """文字列に封をして書く。書く前に、解読して元と同じになるか確かめる。途中で平文はディスクに置かない。"""
+
     path = Path(path)
     data = base64.b64encode(text.encode("utf-8"))
     if base64.b64decode(data).decode("utf-8") != text:
@@ -106,7 +102,7 @@ def write_sealed(path, text):
 
 
 def backup(path):
-    """封をしたままの今の版を .tools/bak/日付/ に残す。同じ日に二度目以降は残さない（その日最初の書き換えの前の版が残る）。"""
+
     path = Path(path)
     if not path.exists():
         return
@@ -119,7 +115,7 @@ def backup(path):
 
 
 def prune_bak(keep=BAK_KEEP_DAYS):
-    """bak/ の日付フォルダのうち、keep 日より古いものを消す。日付でないものは触らない。"""
+
     if not BAK.exists():
         return
     today = hikaru_day(datetime.now(JST))
@@ -133,11 +129,9 @@ def prune_bak(keep=BAK_KEEP_DAYS):
                 shutil.rmtree(p, ignore_errors=True)
 
 
-# ---------- 排他 ----------
-
 @contextlib.contextmanager
 def lock(path):
-    """同じ記録を同時に書き換えないための鍵。with lock(目的のファイル): の中で読んで書く。ロックは .tools/locks/ に置く。"""
+
     LOCKS.mkdir(parents=True, exist_ok=True)
     lp = LOCKS / (Path(path).name.lstrip(".") + ".lock")
     f = open(lp, "w")
@@ -151,7 +145,21 @@ def lock(path):
             f.close()
 
 
-# ---------- 会話記録（jsonl） ----------
+def lock_held(path):
+
+    lp = LOCKS / (Path(path).name.lstrip(".") + ".lock")
+    try:
+        f = open(lp)
+    except FileNotFoundError:
+        return False
+    with f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(f, fcntl.LOCK_UN)
+        return False
+
 
 def ts(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
@@ -175,7 +183,7 @@ def in_hikaru(d):
 
 
 def pictures(content, t, uuid=None):
-    """発言に貼られた画像。[(保存名, 種類, base64 の文字列)]。保存名は 日(hikaru_day)/HHMMSS_uuid先頭4_番号.拡張子。"""
+
     if not isinstance(content, list):
         return []
     out, tag = [], (uuid or "")[:4] or "0000"
@@ -191,7 +199,7 @@ def pictures(content, t, uuid=None):
 
 
 def human_content(d, content):
-    """普通の一言も列から届いた一言も、画像を含めた全体で見る。"""
+
     text = text_of(content).strip()
     pics = pictures(content, ts(d["timestamp"]), d.get("uuid"))
     k = len(d.get("imagePasteIds") or [])
@@ -203,9 +211,9 @@ def human_content(d, content):
 
 
 def parse_line(d):
-    """会話記録（jsonl）の一行を発言にする。発言でなければ None。hidden はここでは付けない（mark_hidden で）。
-    返すもの：t（datetime）raw（元の timestamp）role（"ふ"／"Claude"）text typed（ユーザーが自分で打ったか。合言葉になりうるのはこれだけ）
-             pics（[(名, 種類, data)]）uuid sid（行の sessionId。fork で複製された行も元の会話の ID を持つ）"""
+
+
+
     if not isinstance(d, dict) or d.get("isSidechain") or not d.get("timestamp") or not in_hikaru(d):
         return None
     role = text = None
@@ -214,7 +222,7 @@ def parse_line(d):
     if kind == "user":
         r = d.get("toolUseResult")
         if isinstance(r, dict) and isinstance(r.get("answers"), dict) and r["answers"]:
-            role = "ふ"      # Claude が選択肢つきで聞いた質問への、ユーザーの答え
+            role = "ふ"
             text = "\n\n".join(f"【質問への答え】{q}\n{a}" for q, a in r["answers"].items()).strip()
         elif d.get("isMeta") or d.get("isCompactSummary") or not is_human(d.get("origin")):
             return None
@@ -238,13 +246,13 @@ def parse_line(d):
     if not role or not text:
         return None
     return {"t": ts(d["timestamp"]), "raw": d["timestamp"], "role": role, "text": text, "typed": typed,
-            "pics": pics, "uuid": d.get("uuid"), "sid": d.get("sessionId")}
+            "pics": pics, "uuid": d.get("uuid"), "sid": d.get("sessionId"), "pid": d.get("promptId")}
 
 
 def mark_hidden(msgs, ranges=()):
-    """一つの会話（ファイル内の順に並んだ発言）に、合言葉と .exclude の範囲で hidden を付ける。
-    始まりの合言葉から終わりの合言葉まで（両方を含む）と、終わりの合言葉への Claude の返事は hidden。
-    次にユーザーが自分で打ったところから、また記録する。戻り値：合言葉が開いたままか。"""
+
+
+
     closed, tail = True, False
     for m in msgs:
         if m["typed"]:
@@ -260,10 +268,56 @@ def mark_hidden(msgs, ranges=()):
     return not closed
 
 
-# ---------- 会話の短い名 ----------
+EXCLUDE_TIME = re.compile(r"(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9]"
+                          r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])")
+
+
+def parse_exclude(text):
+
+
+
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        cols = line.split()
+        if not cols or cols[0].startswith("#"):
+            continue
+        if len(cols) != 2:
+            raise ValueError(f".exclude の {n} 行目：「始まり 終わり」の二つではない")
+        a = _exclude_time(cols[0], n)
+        b = None if cols[1] == "-" else _exclude_time(cols[1], n)
+        if b is not None and b < a:
+            raise ValueError(f".exclude の {n} 行目：終わりが始まりより前")
+        out.append((a, b))
+    return tuple(out)
+
+
+def _exclude_time(s, n):
+    bad = ValueError(f".exclude の {n} 行目：時刻の形が違う")
+    if not EXCLUDE_TIME.fullmatch(s):
+        raise bad
+    try:
+        return ts(s)
+    except ValueError:
+        raise bad from None
+
+
+def read_exclude(path):
+
+
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError("unexpected exclusion link")
+    try:
+        data = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if not path.parent.is_dir() or os.path.lexists(path):
+            raise
+        return ()
+    return parse_exclude(data)
+
 
 def load_sessions():
-    """{短い名: 完全な sessionId}"""
+
     try:
         return json.loads(SESSIONS.read_text(encoding="utf-8")) if SESSIONS.exists() else {}
     except Exception:
@@ -278,7 +332,7 @@ def save_sessions(table):
 
 
 def short_sid(full, table):
-    """完全な sessionId の短い名。表にあればそれ、なければ衝突しない最短の先頭（3 文字から）を決めて表に足す。決めた名は変えない。"""
+
     if not full:
         return "----"
     for k, v in table.items():
@@ -291,17 +345,10 @@ def short_sid(full, table):
     return full[:k]
 
 
-# ---------- 進捗 ----------
-
 def load_progress():
-    """朝の仕事の進捗（.タイムマシン/.progress.json）。どれも「どこまで済んだか」で持つ。日の単位では持たない
-    （日記を書いたあとで、その日のファイルに未明の会話が足されることがあるから）。
-      diary      {日: {"until": その日のファイルで日記に書いた最後の発言の時刻, "n": そのときの発言の数}}
-      shiori     同じ形。その日の日記の「問いたいこと」「候補」を、しおりに移したところ
-      index_seen 夕顔で見た、保存の位置（.last と同じ形の時刻）
-      read_ids   読んだひとときの ID
-    「status が見せたときの様子」の控えは、ここには置かない。会話ごとの作業フォルダに置く（fuutou の asked_path）。
-    ここに一つだけ置くと、別の会話が status を実行したとき、その新しい様子で「済」が記されてしまう。"""
+
+
+
     base = {"diary": {}, "shiori": {}, "index_seen": None, "read_ids": []}
     try:
         if PROGRESS.exists():
@@ -323,19 +370,14 @@ def save_progress(p):
     os.replace(tmp, PROGRESS)
 
 
-# ---------- 作業場所・表示 ----------
-
 def work_dir():
-    """平文を一時的に置く作業フォルダ（ひかるの外）。HIKARU_WORK があればそこ、なければ会話ごとの scratchpad、なければ TMPDIR/hikaru_work。
-    open と close は別のプロセスなので、場所は環境から決まるものだけを使う（プロセス ID は使わない）。"""
+
+
     env = os.environ.get("HIKARU_WORK")
     if env:
         base = Path(env)
     else:
-        sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-        base = Path(f"/private/tmp/claude-{os.getuid()}/{os.environ.get('HIKARU_PROJECT_SLUG', 'hikaru-memory')}/{sid}/scratchpad") if sid else None
-        if base is None or not base.parent.exists():
-            base = Path(os.environ.get("TMPDIR", "/tmp")) / "hikaru_work"
+        base = ROOT / ".local" / "work"
     d = base / "hikaru"
     d.mkdir(parents=True, exist_ok=True)
     try:
@@ -346,11 +388,11 @@ def work_dir():
 
 
 def pages(text, limit=PAGE_BYTES):
-    """長い文字列を、行の切れ目でページに分ける。"""
+
     out, cur, size = [], [], 0
     for line in text.split("\n"):
         b = len(line.encode("utf-8")) + 1
-        while b > limit:                      # 1行がとても長いとき
+        while b > limit:
             cut = limit // 4
             piece, line = line[:cut], line[cut:]
             if cur:

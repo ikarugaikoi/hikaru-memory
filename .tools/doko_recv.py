@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional authenticated presence receiver. Configure places locally; no route history is stored."""
+"""Optional authenticated presence receiver. Configure places locally; the last five event summaries stay local."""
 import base64
 import hmac
 import json
@@ -19,7 +19,8 @@ STATE = LOCATION_STATE
 TOKEN_FILE = CONFIG / "doko.token"
 STATE_FILE = STATE / "doko.json"
 PLACES_FILE = CONFIG / "doko_places.json"
-CAMPUS_FILE = CONFIG / "campus.json"   # 大学の敷地の形（OpenStreetMap から取った輪。緯度・経度の並び）
+REGION_FILE = CONFIG / "region.json"
+REGION_PREFIX = os.environ.get("HIKARU_REGION_PREFIX", "region").strip() or "region"
 MARGIN_M = 40                          # 敷地の縁からこれより近いときは、座標では決めない（位置のぶれを見込む）
 EVENTS = ("join", "leave", "enter", "exit", "ping")
 LOCK = threading.Lock()   # 二つの口（Tailscale の住所と 127.0.0.1）から同時に来ても、記録は一つずつ直す
@@ -87,8 +88,7 @@ def apply(report, previous):
         inside = state.get("areas") if isinstance(state.get("areas"), dict) else {}
         if here.get("wifi") and (wifi is None or wifi == here.get("wifi")):
             if any(wifi_within(here.get("wifi"), n) for n in inside):
-                # 第二信号：その Wi-Fi のある囲いの中にiPhoneがまだいると言っているあいだは、出たことにせず、保留する。
-                # 囲いを出たときに出たことにする（release_held）。二度目の「切れた」は、保留の時刻を新しくする。
+                # Hold a disconnect until the phone also leaves the matching area.
                 state["held"] = {"wifi": here.get("wifi"), "at": stamp}
                 by = "held"
             else:
@@ -96,16 +96,11 @@ def apply(report, previous):
                 state["before"] = {"wifi": here.get("wifi"), "since": here.get("since"), "until": stamp}
                 state["now"] = {"wifi": None, "since": stamp}
         elif not here.get("wifi") and here.get("since") and wifi and minutes_between(here.get("since"), stamp) >= 10:
-            # もう「外」なのに、名前つきの「切れた」がまた来た：あいだの「つながった」を取りこぼしている
-            # （切れるには、先につながっていなければならない）。いつ戻ったかは分からないので、ひとつ前は
-            # 「その名前に、いつからかは分からないが、いままで」とし、外はいまから数え直す。十分以内の二度目は、
-            # 同じ一件の重複として見ない。2026-10-23：00:43 に家の Wi-Fi が切れたと届いたまま朝の「つながった」が
-            # 届かず、14:59 の本当の出門が「変わらない」として捨てられ、見張りが 00:43 からの長い外出と見ていた。
+            # A repeated exit can be the first reliable event after a missed join.
             state["before"] = {"wifi": wifi, "since": None, "until": stamp}
             state["now"] = {"wifi": None, "since": stamp}
     elif event in ("enter", "exit"):
-        # 囲いは重なることがある（東西の校区の囲いが大学通りの上で重なる、など）。
-        # だから「いま中にいる囲い」は一つではなく、名前と入った時刻の組を全部持つ。
+        # Track overlapping areas independently.
         # 全部から出たときだけ「出た」にする。area には、代表として、いちばん前から中にいるものを置く（doko.py が読む）。
         area = clean_text(report.get("area"), 64)
         inside = state.get("areas") if isinstance(state.get("areas"), dict) else {}
@@ -113,11 +108,11 @@ def apply(report, previous):
             inside = {state["area"]["name"]: state["area"].get("since")}
         inside = dict(inside)
         point = coords(report)
-        where = campus_where(*point) if point and area and area.startswith("campus") else None
+        where = region_where(*point) if point and area and area.startswith(REGION_PREFIX) else None
         by = "phone" if point is None else f"coords-{where or 'edge'}"
         if where == "out":
-            # 座標ではっきり敷地の外：携帯が「入った」と言っても信じず、大学の囲いを全部出たことにする。
-            gone = [n for n in inside if n.startswith("campus")]
+            # A reliable outside fix clears all matching areas.
+            gone = [n for n in inside if n.startswith(REGION_PREFIX)]
             for n in gone:
                 since = inside.pop(n)
                 if not inside:
@@ -126,15 +121,13 @@ def apply(report, previous):
                 release_held(state, stamp)
             event = None
         elif where == "in":
-            # 座標ではっきり敷地の中：「出た」は信じない。「入った」は受ける。
+            # Ignore exits while a reliable fix is inside the polygon.
             if event == "exit":
                 event = None
         if event == "enter" and area:
             inside.setdefault(area, stamp)
         elif event == "exit" and inside and wifi_within(here.get("wifi"), area) and not state.get("held"):
-            # 囲いの中にあると分かっている Wi-Fi（大学の建物の Wi-Fi など）につながっているあいだは、
-            # 囲いの「出た」は信じない。建物の中では位置がぶれて、出ていないのに「出た」が来るから（2026-10-14）。
-            # ただし、その Wi-Fi の「切れた」を保留しているときは、つながっていないので、「出た」を受ける。
+            # Matching Wi-Fi takes precedence until a disconnect is pending.
             pass
         elif event == "exit" and inside:
             names = [area] if area else list(inside)
@@ -184,11 +177,10 @@ def release_held(state, stamp):
     state["now"] = {"wifi": None, "since": when}
 
 
-def campus_where(lat, lon):
-    """座標が大学の敷地の「in」か「out」か。縁に近すぎるときや、敷地のファイルがまだないときは None。読めないときは止める。
-    座標はここで見るだけで、どこにも残さない。"""
+def region_where(lat, lon):
+    """Check the configured polygon in memory. Return None near edges or without a file."""
     try:
-        rings = read_json(CAMPUS_FILE)["rings"]
+        rings = read_json(REGION_FILE)["rings"]
     except FileNotFoundError:
         return None
     import math
@@ -259,11 +251,11 @@ def from_owntracks(message, state):
     inside = state.get("areas") if isinstance(state.get("areas"), dict) else {}
     reports = [dict(extra, event="enter", area=n) for n in sorted(regions - set(inside))]
     reports += [dict(extra, event="exit", area=n) for n in sorted(set(inside) - regions)]
-    if not regions and not any(n.startswith("campus") for n in inside):
+    if not regions and not any(n.startswith(REGION_PREFIX) for n in inside):
         point = coords(extra)
-        if point and campus_where(*point) == "in":
-            # 囲いの円は敷地の角まで届かない。円の外でも、座標が敷地の中なら、大学の構内にいる。
-            reports.append(dict(extra, event="enter", area="campus"))
+        if point and region_where(*point) == "in":
+            # The polygon may extend beyond the circles reported by the phone.
+            reports.append(dict(extra, event="enter", area=REGION_PREFIX))
     return reports or [dict(extra, event="ping")]
 
 

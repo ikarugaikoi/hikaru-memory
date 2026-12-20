@@ -480,8 +480,8 @@ scanRows identity base troubles rows = foldM step (base, [], troubles) (zip (sca
           c2 = c1 { cPrivacy = privacy', cObserved = max (cObserved c1) counted, cDelivered = max (cDelivered c1) counted }
       in (c2, counted, more)
 
-    -- 同じ種類の、まだ届いていない先頭の項目に当てる。合言葉なら、並んでいる同じ合言葉を全部当てる（二度送られたことが
-    -- あった。2026-09-29 の記録。届いたのは一度で、もう一つが残ると、あとで「分からない」になってしまう）。
+    -- Match the first pending item of this kind. Coalesce adjacent duplicate
+    -- privacy markers so that a single delivery cannot leave a stale marker.
     arrive c kind viaQueue =
       let matches it = iKind it == kind && iStage it /= Landed
           duplicate = case kind of

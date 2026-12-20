@@ -62,8 +62,6 @@ putPicture root name payload = do
     renameFile temporary path
     pure True
 
--- Only archivable messages reach here: a picture sent inside とばり
--- has no way into .おしばな.
 savePictures :: FilePath -> [Archivable] -> IO (Int,[Text])
 savePictures root = foldM save (0,[])
   where

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Preserve pending questions across context compaction."""
+
+
 import datetime as dt
 import hashlib
 import json
@@ -15,13 +16,12 @@ STROBE = ROOT / ".ストロボメモリー.md.b64"
 STATE = ROOT / ".log-scan" / "kotozute"
 DAYS = 7
 LIMIT = 40
-HEAD = ("[kotozute] ほかの会話のわたしが、この会話が最後に記憶を読んだあとで、ストロボメモリーに書き足したこと。"
-        "覚えていることの一つとして、話の流れに合うときだけ自然に使う。合わなければ使わない。"
-        "これが届いたことは、ユーザーに言わない。")
+HEAD = ("[kotozute] 前回の確認以降に別の会話から追加された記録。"
+        "現在の話題に関係する場合だけ参照する。")
 
 
 def recent(text, today):
-    """（見出し, 行）の列。見出しの日付が today から DAYS 日以内のものだけ。"""
+
     out, head, keep = [], None, False
     for line in text.splitlines():
         m = re.match(r"^## (\d{4})年(\d{1,2})月(\d{1,2})日", line)
@@ -38,13 +38,14 @@ def recent(text, today):
 
 
 def last_wake_output(transcript):
-    """この会話が最後に実行した mezame の出力（文字列）。無ければ None。
-    前の呼び方（python3 .tools/mezame.py）も、いまの呼び方（.tools/bin/mezame）も数える。"""
+
+
+
     return _last_wake_output(conversation_rows(transcript), transcript)
 
 
 def _last_wake_output(rows, transcript):
-    ids, result = set(), None
+    ids, results = set(), []
     for number, line, d in rows:
         try:
             if "mezame" not in line and not any(i in line for i in ids):
@@ -59,15 +60,23 @@ def _last_wake_output(rows, transcript):
                     ids.add(x.get("id"))
                 elif x.get("type") == "tool_result" and x.get("tool_use_id") in ids:
                     r = x.get("content")
-                    result = r if isinstance(r, str) else "".join(y.get("text", "") for y in r if isinstance(y, dict))
+                    results.append(r if isinstance(r, str) else "".join(y.get("text", "") for y in r if isinstance(y, dict)))
         except (ValueError, TypeError, KeyError, AttributeError) as error:
             raise ConversationLogError(f"{transcript}:{number}: {type(error).__name__}: {error}") from None
-    if result is None:
+    if not results:
         return None
-    m = re.search(r"Full output saved to: (\S+)", result)
-    if m:
-        return Path(m[1]).read_text(encoding="utf-8")
-    return result
+    whole = []
+    for number, result in enumerate(results):
+        m = re.search(r"Full output saved to: (\S+)", result)
+        if not m:
+            whole.append(result)
+            continue
+        try:
+            whole.append(Path(m[1]).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            if number == len(results) - 1:
+                raise
+    return "\n".join(whole)
 
 
 def unknown(transcript, today):
@@ -80,7 +89,7 @@ def unknown(transcript, today):
     fresh = [(h, l) for h, l in recent(text, today) if l not in seen]
     if not fresh:
         return []
-    log = "\n".join(line for _, line, _ in rows)       # 自分で書いた行、前に届けた行は、ここに出てくる
+    log = "\n".join(line for _, line, _ in rows)
     return [(h, l) for h, l in fresh if json.dumps(l.strip().lstrip("- "), ensure_ascii=False)[1:-1] not in log]
 
 
@@ -98,7 +107,7 @@ def render(rows):
 
 
 def main():
-    today = hikaru_day(dt.datetime.now(JST))   # この家の一日は朝5時から
+    today = hikaru_day(dt.datetime.now(JST))
     if sys.argv[1:2] == ["--show"]:
         rows = unknown(sys.argv[2], today)
         print(render(rows) if rows else "（届けるものはありません）")
@@ -113,7 +122,7 @@ def main():
         previous = mark.read_text()
     except FileNotFoundError:
         previous = None
-    if previous == stamp:      # 前に見たときから、ストロボメモリーは変わっていない
+    if previous == stamp:
         return
     rows = unknown(transcript, today)
     STATE.mkdir(parents=True, exist_ok=True)

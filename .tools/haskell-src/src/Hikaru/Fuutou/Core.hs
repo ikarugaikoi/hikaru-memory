@@ -5,10 +5,11 @@ module Hikaru.Fuutou.Core
   ( SealEnv(..), say, outputText, sayText, requireMark
   , editEnvironment, validationEnvironment, notifyCommitted, perform, loadProgress, updateProgress
   , loadMarkSessions, loadSessions, readState, withProgress, readMarkIds
-  , stopEdit, showPageText, readUtf8, makeDirectory ) where
+  , stopEdit, showPageText, readUtf8, makeDirectory, languageCheck, addedLines ) where
 import Control.Exception (throwIO)
 import Control.Monad (unless)
 import Data.Bifunctor (first)
+import Data.List (isPrefixOf)
 import qualified Data.Aeson as A
 import qualified Data.ByteString as B
 import qualified Data.Map.Strict as M
@@ -35,15 +36,18 @@ import Hikaru.Sealed (Plain(..))
 import qualified Hikaru.Fuutou.Check as Check
 import Hikaru.Store.Actions (Action(..), Lock(..), CommitCommand)
 import Hikaru.Store.Execute (execute, locked, Committed, JournalResult(..), appendJournal)
-import Hikaru.Store.Work (WorkEnv)
-import System.Directory (createDirectory)
+import Hikaru.Store.Work (WorkEnv, workDir)
+import Hikaru.Fuutou.Entry (runLanguageCheck)
+import System.Directory (createDirectory, removeFile)
 import System.FilePath ((</>))
 import System.IO.Error (catchIOError, isAlreadyExistsError)
 
 data SealEnv = SealEnv
   { sealRecords :: RecordEnv, sealStore :: StoreEnv, sealWork :: WorkEnv
   , sealMark :: MarkEnv, sealHashes :: HashContext
-  , sealOutput :: PyString -> IO () }
+  , sealOutput :: PyString -> IO ()
+  , sealTools :: FilePath   -- ^ .tools（_kotoba.py のあるところ）
+  }
 
 -- Only these adapters cross the unchanged interfaces owned by other lanes.
 say :: SealEnv -> String -> IO ()
@@ -80,7 +84,33 @@ editEnvironment :: SealEnv -> EditEnv
 editEnvironment env = EditEnv (sealStore env) (sealWork env)
   (\path -> Plain <$> readOrNew (sealRecords env) path)
   (Check.review (validationEnvironment env)) Check.reviewAppend (outputText env)
-  (notifyCommitted env)
+  (notifyCommitted env) (languageCheck env)
+
+languageCheck :: SealEnv -> String -> Plain -> Plain -> IO (Maybe T.Text)
+languageCheck env name old new
+  | "tm:" `isPrefixOf` name || "ariake" `isPrefixOf` name || null added = pure Nothing
+  | otherwise = do
+      dir <- workDir (sealWork env)
+      let path = dir </> ("kotoba-" ++ map (\c -> if c `elem` (":/" :: String) then '_' else c) name ++ ".md")
+      B.writeFile path (TE.encodeUtf8 (T.unlines added))
+      result <- runLanguageCheck (sealTools env) ["--check", "close", name, path, recordRoot (sealRecords env)]
+      removeFile path
+      pure $ case result of
+        Right False -> Nothing
+        Right True -> Just (T.pack ("言い方の検査で止めました（封はしていません。平文はそのまま）。直してもう一度 close、"
+          ++ "このままでよければ `.tools/bin/fuutou close " ++ name ++ " --lang-ok`"))
+        Left reason -> Just (T.pack reason)
+  where added = addedLines (plainText old) (plainText new)
+
+addedLines :: T.Text -> T.Text -> [T.Text]
+addedLines old new = go (M.fromListWith (+) [(l, 1 :: Int) | l <- T.lines old]) (T.lines new)
+  where
+    go _ [] = []
+    go seen (l:ls)
+      | T.null (T.strip l) = go seen ls
+      | otherwise = case M.lookup l seen of
+          Just n | n > 0 -> go (M.insert l (n - 1) seen) ls
+          _ -> l : go seen ls
 
 notifyCommitted :: SealEnv -> String -> CommitCommand -> Committed -> IO ()
 notifyCommitted env name command receipt = do

@@ -103,13 +103,13 @@ analyzeCandidates seed history repeatCandidates sessions block = do
     , analysisDay = day, analysisStart = messageTime first, analysisEnd = messageTime (NE.last block)
     , analysisTurns = length ts, analysisNF = totalCount ff, analysisNC = totalCount cf
     , analysisFLen = fromMaybe 0 (median (lengths ff)), analysisCLen = fromMaybe 0 (median (lengths cf))
-    , analysisBursts = length bursts, analysisMaxBurst = maximum (0:map (length . turnMessages) fumiTurns)
+    , analysisBursts = length bursts, analysisMaxBurst = maximum (0:map (length . turnMessages) humanTurns)
     , analysisGapMedian = median gaps, analysisRatios = ratioStats ratios
     , analysisEndsQ = endQuestions cf, analysisNQ = questions cf, analysisParenMessages = parenMessages cf
     , analysisParenRatio = if totalCount cf == 0 then 0 else fromRational (parenSum cf / fromIntegral (totalCount cf))
     , analysisList = lists cf, analysisBold = bolds cf, analysisHeading = headings cf, analysisMixed = mixed cf
     , analysisFirstC = Table.toList (firsts cf), analysisFirstF = Table.toList (firsts ff)
-    , analysisShortF = length [() | (_, m) <- fumi, T.length (strip (messageText m)) <= 3]
+    , analysisShortF = length [() | (_, m) <- human, T.length (strip (messageText m)) <= 3]
     , analysisQHit = hits, analysisQSwitch = switches, analysisQMiss = misses
     , analysisQuotes = [(m, q) | (_, m, q) <- cited]
     , analysisMarks = sortOn (messageTime . markMessage) (map fst evidence)
@@ -118,13 +118,13 @@ analyzeCandidates seed history repeatCandidates sessions block = do
     first = NE.head block
     full = resolveSession sessions (messageSession first)
     indexed = zip [0..] (NE.toList block)
-    fumi = filter ((== HumanSpeaker) . messageSpeaker . snd) indexed
+    human = filter ((== HumanSpeaker) . messageSpeaker . snd) indexed
     claude = filter ((== Claude) . messageSpeaker . snd) indexed
-    ff = totals (map (L.features . snd) fumi)
+    ff = totals (map (L.features . snd) human)
     cf = totals (map (L.features . snd) claude)
     ts = NE.toList (turns block)
-    fumiTurns = filter ((== HumanSpeaker) . turnSpeaker) ts
-    bursts = filter ((>=2) . length . turnMessages) fumiTurns
+    humanTurns = filter ((== HumanSpeaker) . turnSpeaker) ts
+    bursts = filter ((>=2) . length . turnMessages) humanTurns
     consecutive xs = zip xs (drop 1 xs)
     elapsed a b = realToFrac (diffLocalTime (messageTime b) (messageTime a)) :: Double
     seconds a b = floor (elapsed a b) :: Integer
@@ -152,7 +152,7 @@ analyzeCandidates seed history repeatCandidates sessions block = do
       | ((_,a),(i,b)) <- consecutive indexed, messageSpeaker a == Claude, messageSpeaker b == HumanSpeaker
       , let delta = seconds a b, delta >= 0, delta <= 5, T.length (messageText a) >= 60
       , T.length (messageText b) < 200, not ("pasted_content" `T.isInfixOf` messageText b)]
-    pictureRuns = foldl' addPicture [] [(i,m) | (i,m) <- fumi, "【画像" `T.isInfixOf` messageText m]
+    pictureRuns = foldl' addPicture [] [(i,m) | (i,m) <- human, "【画像" `T.isInfixOf` messageText m]
     addPicture (current@((_,previous) :| _) : rest) entry@(_,m)
       | seconds previous m <= 600 = (entry NE.<| current):rest
     addPicture done entry = (entry :| []):done
@@ -163,7 +163,7 @@ analyzeCandidates seed history repeatCandidates sessions block = do
     questionEvidence (i,m) = [(ChoiceMark m q, [i]) | q <- sentences, L.alternativeQuestion q]
       ++ [(StackMark m (length sentences), [i]) | length sentences >= 3]
       where sentences = L.questionSentences (L.stripParentheses (messageText m))
-    evidence = dictionaries L.marksClaude claude ++ dictionaries L.marksHumanSpeaker fumi
+    evidence = dictionaries L.marksClaude claude ++ dictionaries L.marksHumanSpeaker human
       ++ concatMap quoteEvidence citations ++ crossed ++ shots ++ asked
     marked = IS.fromList (concatMap snd evidence)
     quiet = [(a,b) | (a,b) <- pairs, not (any (`IS.member` marked) (turnIndices a ++ turnIndices b))]

@@ -18,7 +18,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.List (find)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
-import Data.Time (UTCTime, defaultTimeLocale, formatTime, zonedTimeToUTC, utcToLocalTime, minutesToTimeZone)
+import Data.Time (UTCTime, defaultTimeLocale, diffUTCTime, formatTime, zonedTimeToUTC, utcToLocalTime, minutesToTimeZone)
 import GHC.Generics (Generic)
 import Hikaru.Compat.Diagnostic (DiagnosticFailure(..), ioDiagnostic)
 import Hikaru.Config (configuredNow)
@@ -319,6 +319,26 @@ readSeen path = do
   raw <- missingAsNothing (B.readFile path)
   maybe (pure (-1)) (checkedJSON path) raw
 
+-- The journal is durable evidence, not a backlog for each new conversation.
+-- "stuck" supplies current failures regardless of age. A Resumed event only
+-- closes an incident that was open at this conversation's previous receipt.
+-- A worker may change its fault before resuming, or restart several times.
+-- AutoRecovered can happen without a stop. Keep its existing wake receipt
+-- independent, and limit recovery notifications in the prompt hook to one day.
+hookUpdates :: UTCTime -> Int -> [Event] -> [Event]
+hookUpdates now seen = reverse . snd . foldl' step ([], [])
+  where
+    step (reported, out) e =
+      let who = owner e
+          others = filter (/= who) reported
+          age = diffUTCTime now (at e)
+          fresh = serial e > seen && age >= 0 && age < 86400
+          emit ok = if fresh && ok then e : out else out
+      in case kind e of
+        Stopped -> (if serial e <= seen then who : others else reported, out)
+        Resumed -> (others, emit (who `elem` reported))
+        AutoRecovered -> (reported, emit True)
+
 noticeFor :: FilePath -> Bool -> FilePath -> IO (Maybe Notice)
 noticeFor dir wake key = do
   h <- readHealth dir
@@ -326,9 +346,14 @@ noticeFor dir wake key = do
   if null (events h) && null xs then pure Nothing else do
     let path = dir </> "notified" </> key
     seen <- readSeen path
-    let changed = filter ((> seen) . serial) (events h)
-        shown = if wake then filter ((== AutoRecovered) . kind) changed else changed
-        active = if wake then xs else filter ((> seen) . event) xs
+    shown <- if wake
+      then pure [e | e <- events h, serial e > seen, kind e == AutoRecovered]
+      else do
+        now <- zonedTimeToUTC <$> configuredNow
+        -- Resumed is worded as a service-wide all-clear. Never announce it
+        -- while any worker still has a live marker.
+        pure [e | e <- hookUpdates now seen (events h), null xs || kind e /= Resumed]
+    let active = if wake then xs else filter ((> seen) . event) xs
         end = maximum (seen : map serial (events h) ++ map event xs)
     pure $ if null shown && null active then Nothing else
       Just (Notice end path (renderNotice xs shown))

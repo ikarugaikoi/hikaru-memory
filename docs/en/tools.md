@@ -2,6 +2,8 @@
 
 [中文](../tools.md) · **English** · [日本語](../ja/tools.md) · [Home](../../README.en.md)
 
+[Source lookup, revisits, time and device setup](update.md) · [Seven device examples](devices.md)
+
 Common entry point: `python3 scripts/hikaru TOOL ...`. The launcher configures paths for this installation’s logs, working directories, index sockets, location state, and background activity. Japanese command names remain unchanged; their functions are explained below.
 
 ## Everyday memory tools

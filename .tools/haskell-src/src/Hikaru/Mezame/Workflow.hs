@@ -4,13 +4,16 @@
 module Hikaru.Mezame.Workflow
   ( WakeEnv(..), WakeExit(..), WakeDocument, Section, SectionName(..)
   , runWake, runWakeWithScan, readWake, readWakeWithScan, renderWake
-  , prepareYuugao, noted, signal, signalWithScan
+  , prepareYuugao, prepareYuugaoAs, readingFrom, noted, signal, signalWithScan
   ) where
 
 import Control.Exception (Exception, SomeException, evaluate, throwIO)
+import qualified Data.ByteString as B
 import Data.List (isSuffixOf, sort)
 import qualified Data.Set as S
 import Data.Text (Text)
+import qualified Data.Text.Encoding as TE
+import Data.Time (Day)
 import qualified Hikaru.RecordText as Record
 import qualified Data.Text as T
 import Hikaru.Choubo.Types (ScanEnv(..), ScanMode(..), scanState)
@@ -20,6 +23,7 @@ import qualified Hikaru.Choubo.Store as Scan
 import Hikaru.Conversation.Hidden (phraseOpen)
 import qualified Hikaru.OwnTime.Health as Health
 import Hikaru.Hook.Log (checkedConsumer)
+import qualified Hikaru.Memory.Ami as Ami
 import qualified Hikaru.Memory.Correction.Annotate as Notes
 import qualified Hikaru.Memory.Correction.Parse as Correction
 import qualified Hikaru.Memory.Correction.Render as Correction
@@ -45,6 +49,8 @@ data WakeEnv = WakeEnv
   , wakeFailure :: SomeException -> IO Text
   , wakeScanContext :: IO (Maybe Text)
   , wakePathExists :: FilePath -> IO Bool
+  , wakeReading :: IO Ami.Reading   -- ^ 夕顔の読み方（控えから）
+  , wakeToday :: IO Day             -- ^ きょう（朝 5 時切りの一日）
   }
 newtype WakeExit = WakeExit Text deriving Show
 instance Exception WakeExit
@@ -108,7 +114,13 @@ readWakeUsing signalAction env args
   | "--sazanami" `elem` args = SazanamiOnly <$> sky
   | otherwise = do
       hill <- section Hill [] (record ".丘の上.md.b64") (:[])
-      (evening, index) <- readSection Evening [] (record ".夕顔.md.b64") prepareYuugao
+      reading <- case [T.drop (T.length readingFlag) arg | arg <- args, readingFlag `T.isPrefixOf` arg] of
+        [] -> wakeReading env
+        [word] -> maybe (throwIO (WakeExit (readingFlag <> " のあとは、" <> readingWords <> " のどれか。何も出していません。")))
+                    pure (Ami.parseReading (T.unpack word))
+        _ -> throwIO (WakeExit (readingFlag <> " は一つだけ。何も出していません。"))
+      today <- wakeToday env
+      (evening, index) <- readSection Evening [] (record ".夕顔.md.b64") (prepareYuugaoAs reading today)
       strobe <- section Strobe [] (record ".ストロボメモリー.md.b64")
         (\text -> [noted index "strobe" text Nothing])
       diary <- readDiary env index
@@ -130,6 +142,27 @@ optionalFile :: FilePath -> IO a -> IO (Maybe a)
 optionalFile path action = (Just <$> action) `catchIOError` \err ->
   if isDoesNotExistError err && ioeGetFileName err == Just path
     then pure Nothing else ioError err
+
+readingFlag, readingWords :: Text
+readingFlag = "--yuugao="
+readingWords = T.intercalate " / " (map (T.pack . Ami.readingName) Ami.readings)
+
+readingFrom :: FilePath -> IO Ami.Reading
+readingFrom path = do
+  written <- optionalFile path (B.readFile path)
+  let stop why = throwIO (WakeExit ("夕顔の読み方の控え（" <> T.pack path <> "）が読めません：" <> why <> "。"
+                                    <> readingWords <> " のどれか一語を書く。何も出していません。"))
+  case written of
+    Nothing -> pure Ami.Whole
+    Just bytes -> case T.strip <$> TE.decodeUtf8' bytes of
+      Left failure -> stop (T.pack (show failure))
+      Right word -> maybe (stop ("「" <> word <> "」")) pure (Ami.parseReading (T.unpack word))
+
+prepareYuugaoAs :: Ami.Reading -> Day -> Text -> ([Text], Maybe Correction.Yuugao)
+prepareYuugaoAs Ami.Whole _ text = prepareYuugao text
+prepareYuugaoAs (Ami.Folded shape) today text = case Correction.parse (T.unpack text) of
+  Left reason -> ([text, "\n（夕顔を項目に分けられませんでした: " <> memoryError reason <> "。夕顔は元のまま出しています）"], Nothing)
+  Right doc -> ([T.pack (Ami.opening shape today doc (Ami.readAmi doc))], Just doc)
 
 prepareYuugao :: Text -> ([Text], Maybe Correction.Yuugao)
 prepareYuugao text = case prepared of
@@ -227,9 +260,12 @@ signalWithScan scan env
       maybe (signal env) (\digest -> signalUsing (readSignal scan digest env) env) context
 
 readSignal :: ScanEnv -> Text -> WakeEnv -> FilePath -> IO Bool
-readSignal scan digest env path = Scan.withLogSource path $ \source ->
+readSignal scan digest env = phraseOpenIn scan digest (wakeIdentity env)
+
+phraseOpenIn :: ScanEnv -> Text -> Text -> FilePath -> IO Bool
+phraseOpenIn scan digest identity path = Scan.withLogSource path $ \source ->
   phraseOpen . scanState <$> Scan.scanConsumer scan source
-    (checkedConsumer path (Scan.signalConsumer digest (parseSignalLine (wakeIdentity env))))
+    (checkedConsumer path (Scan.signalConsumer digest (parseSignalLine identity)))
 
 signalUsing :: (FilePath -> IO Bool) -> WakeEnv -> IO Text
 signalUsing reader env = do

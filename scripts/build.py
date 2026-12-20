@@ -41,10 +41,18 @@ def main():
             result=subprocess.run(['/usr/bin/sandbox-exec','-f',str(policy_file),*cmd],stdout=log,stderr=subprocess.STDOUT,env=dict(os.environ,TMPDIR=str(out),xcrun_nocache="1"))
         if result.returncode:sys.exit('Build failed; inspect '+str(out/'build.log'))
         dest=ROOT/'.tools/bin'/target;dest.parent.mkdir(exist_ok=True);shutil.copy2(out/target,dest)
-    for name in ['fuutou','mezame','ima','oshirase','ochibo','shirushi','choubo','koyomi']:
+    for name in ['fuutou','mezame','tsugigami','ima','oshirase','ochibo','shirushi','choubo','koyomi']:
         dest=ROOT/'.tools/bin'/name
         if dest.is_symlink():dest.unlink()
         if not dest.exists():dest.symlink_to('hikaru-core')
+    for name in ('yuugao', 'toko', 'kesa', 'akari', 'mezamashi', 'nemonogatari'):
+        dest=ROOT/'.tools/bin'/name
+        if dest.is_symlink():
+            raise SystemExit("Refusing to overwrite symlink: "+name)
+        dest.write_text("#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\n"
+                        "launcher = Path(__file__).resolve().parents[2] / 'scripts/hikaru'\n"
+                        f"os.execv(sys.executable, [sys.executable, str(launcher), {name!r}, *sys.argv[1:]])\n")
+        dest.chmod(0o700)
     (ROOT/'.local/compiled-settings.sha256').write_text(hashlib.sha256((ROOT/'.local/privacy.json').read_bytes()).hexdigest()+'\n')
     print('Built hikaru-core and hikaru-owntime; no services installed or started.')
 if __name__=='__main__':main()

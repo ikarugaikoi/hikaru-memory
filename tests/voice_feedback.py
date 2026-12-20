@@ -23,6 +23,8 @@ def main():
         files = [".tools/_hk.py", ".tools/_tool_data.py", ".tools/_tomonari_koe.py",
                  ".tools/taguri_hook.py", "scripts/hikaru", "scripts/voice_baseline.py",
                  "tests/voice_cases.py", "tests/voice_extra.py"]
+        files += [str(p.relative_to(SOURCE)) for p in (SOURCE/".tools").glob("*.py")
+                  if str(p.relative_to(SOURCE)) not in files]
         for name in files:
             shutil.copyfile(SOURCE / name, root / name)
         phrases = [["SYNTHETIC PRIVATE START", "SYNTHETIC PRIVATE END"]]
@@ -41,6 +43,7 @@ def main():
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("HIKARU_", "CLAUDE_CODE_", "MIZUKAGAMI_"))}
         env.update(PYTHONDONTWRITEBYTECODE="1", TMPDIR=str(work))
+        subprocess.run(["/usr/bin/sandbox-exec", "-f", str(work / "isolation.sb"), "/usr/bin/true"], check=True, cwd=root, env=env)
         result = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(work / "isolation.sb"),
                                  sys.executable, "-I", "-B", str(root / "tests/voice_extra.py")],
                                 cwd=root, env=env, capture_output=True, text=True)

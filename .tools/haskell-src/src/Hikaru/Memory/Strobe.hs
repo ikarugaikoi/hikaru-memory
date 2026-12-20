@@ -6,8 +6,8 @@ module Hikaru.Memory.Strobe
   ( Strobe, Section, Entry, Title, Layer(..), Keep(..), Mark(..)
   , DateValue(..), Period(..), HeadingDay(..)
   , parseStrobe, renderStrobe, strobeLines, layerOrder, layerName, keepName
-  , layerHeadings, locatedSections, layerSize, layerDays
-  , sectionTitle, titleText, titlePeriod, sectionEntries, sectionBody
+  , layerHeadings, locatedSections, prefixes, layerSize, layerDays
+  , sectionTitle, titleText, titlePeriod, sectionEntries, sectionLines, sectionBody
   , entryText, entryMark, entryHeading, entryHeadingDay, datedEntries
   ) where
 
@@ -100,7 +100,6 @@ layerP = do
     _ -> fail "layer suffix"
 
 -- Classify headings on the document stream itself. Prose is an explicit
--- production; a near miss such as "# このごろ (注)" remains ordinary text.
 lineP :: Parser (String,Role)
 lineP = do
   first <- lookAhead (optional anySingle)
@@ -218,6 +217,11 @@ layerHeadings (Strobe _ _ layers) = [l | LayerBlock _ l _ <- layers]
 locatedSections :: Strobe -> [(Maybe Layer,Section)]
 locatedSections (Strobe _ (Block _ outside) layers) = map (Nothing,) outside ++
   [(Just layer,s) | LayerBlock _ layer (Block _ sections) <- layers, s <- sections]
+-- What stands before the first section: the file's own lines, then each
+-- layer's heading with the lines under it. With the sections, every line.
+prefixes :: Strobe -> [(Maybe Layer,[Entry])]
+prefixes (Strobe _ (Block outside _) layers) = (Nothing,outside) :
+  [(Just layer,heading:prefix) | LayerBlock heading layer (Block prefix _) <- layers]
 
 -- The old size calculation concatenates repeated instances of a layer,
 -- including prose between them. Keep that projection, without parsing again.

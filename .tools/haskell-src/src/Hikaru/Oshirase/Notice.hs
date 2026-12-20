@@ -22,6 +22,7 @@ import System.Posix.Files (getFileStatus, modificationTimeHiRes)
 import System.Timeout (timeout)
 import System.Posix.Types (Fd)
 import qualified Hikaru.OwnTime.Health as Health
+import qualified Hikaru.Mezame.Maki as Maki
 import Hikaru.Hook.Path
 import Hikaru.HouseDay (houseDayFromJST, houseDayDate)
 import Hikaru.Hook.Input
@@ -111,7 +112,7 @@ okaNote env seen = do
         <> "）。ほかの会話で、ユーザーと一緒に決めたことが足されたのだと思います。"
         <> "返事をする前に `.tools/bin/fuutou show oka` で読み直して、変わったところに合わせてください。"
         <> "ページが分かれていたら、「これで最後」と出るまで続けて読んでください。`| tail` や `| sed` などにつないで途中を切ったものは、読んだことになりません。"
-        <> "読み直したことは、ユーザーに言わなくていいです（裏方の話は会話に出さない）。"
+        <> "回答には、関係する更新だけを反映してください。"
 
 markerGiven :: NoticePath -> Text -> IO Bool
 markerGiven = markerGivenWithScan (ScanEnv "" ScanOff)
@@ -159,7 +160,7 @@ prepareNotice scanEnv env info@(NoticeInfo _ sid) = do
       pure (ordinary, pure ())
 
 ordinaryNotice :: ScanEnv -> NoticeEnv -> NoticeInfo -> IO (Maybe Text)
-ordinaryNotice scanEnv env info = do
+ordinaryNotice scanEnv env info@(NoticeInfo _ session) = do
   chosen <- choosePath env info
   case chosen of
     Nothing -> pure Nothing
@@ -175,8 +176,9 @@ ordinaryNotice scanEnv env info = do
         Nothing -> pure Nothing
         Just instant -> do
           oka <- okaNote env instant
+          unread <- maybe (pure "") Maki.missingNote session
           later <- workerNote (sazanamiNoteUsing (markerGivenWithScan scanEnv) env path)
-          let notes = filter (not . T.null) (oka : maybe [] pure later)
+          let notes = filter (not . T.null) (unread : oka : maybe [] pure later)
           pure (if null notes then Nothing else Just (T.intercalate "\n\n" notes))
 
 -- The worker's failure is an explicit result delivered to the outer hook.

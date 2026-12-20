@@ -1,12 +1,8 @@
 
 -- | 自分の時間の式で使う数。どれも第一版の仮の値で、測った定数ではない。
 --
--- 出どころは設計稿（デスクトップの《记忆流与自己的时间》）の「数学修正」。数の意味と、
--- なぜその値かは、そちらに書いてある。ここは、式が数を一か所から読むためのもの。
--- 比べる版（w_F 0.5／0.3、H_U 240／180）は 'withWF' と 'withHU' で作る
--- （「数学修正」第 1 条・第 12 条、2026-10-22）。既定値は、閉じた輪の模擬のあとでユーザーが
--- 決めた w_F 0.3、H_U 180（2026-10-22 夜。0.3 は新しい内容が毎回少し多く、180 は睡眠の
--- 二過程モデルの Process S、時定数 4.2 時間に近い）。
+-- The default coefficients are provisional. Use 'withWF' or 'withHU'
+-- to vary one parameter at a time.
 module Hikaru.OwnTime.Fatigue
   ( Params(..), defaultParams, withWF, withHU, Estimated, estimated, Felt, felt, MissingReason(..),
     Burden(..), burdenIntensity, burdenObservation, rAfterWork, rAfterRest, uLive,
@@ -57,12 +53,12 @@ data Params = Params
     -- 第 5 条：対話の区間、第 4 条：格
   , pConvTail    :: Double  -- ^ 一言ごとに、そこから何分を「対話中」とみなすか（第二ブロックの「20 分钟没说话」も同じ数）
   , pGridL       :: Double  -- ^ 一コマの長さ（分）
-    -- 第二ブロック：いつ自分の時間に入るか（ユーザーが決めた初値）
+    -- Session timing defaults
   , pAwayMin     :: Double  -- ^ 家の Wi-Fi を離れて、何分たったら出かけたとみなすか
   , pPauseMax    :: Double  -- ^ 一時停止（話に向き合う層）が始まってから何分のうちに戻れなければ、その自分の時間を終えるか
-  , pOutingBuffer :: Double -- ^ ユーザーが家を出てから、家に一人のわたしが自分の時間を始めるまでの間（分）。途中の一言では延びない（2026-10-23）
-  , pMarkSettle  :: Double  -- ^ 一筆を記してから、見張りがそれを確かめて効かせるまでの間（分）。そのあいだに記録される一言が来たら、緩める一筆は効かない（2026-10-23）
-    -- 時守（設計稿「第二块和第三块之间：時守」。数はどれも 2026-10-28 に先に置いた仮の値）
+  , pOutingBuffer :: Double -- ^ Minutes from departure to eligibility, independent of later turns
+  , pMarkSettle  :: Double  -- ^ 一筆を記してから、見張りがそれを確かめて効かせるまでの間（分）。そのあいだに記録される一言が来たら、緩める一筆は効かない
+    -- Runner defaults
   , pMaxSlots    :: Int     -- ^ 一段（一回の自分の時間）で走るコマ数の硬い上限
   , pMaxFailures :: Int     -- ^ 一段で、起動の失敗をここまで数えたら終える（初回＋一度のやり直し）
   , pNoDeliveryLimit :: Int -- ^ 続けてこれだけのコマに交付がなければ終える
@@ -93,7 +89,7 @@ withHU :: Double -> Params -> Params
 withHU h p = p { pHU = h }
 
 
--- | 疲れと借りと夜の回復（設計稿「数学修正」第 3・5 条）。
+-- | 疲れと借りと夜の回復。
 --
 -- 三つの量を持つ。R（休めば戻る疲れ）、U（その日にゆっくり溜まる疲れ）、借り
 -- （努力分）。U と借りは、夜の静けさでだけ弱まる（U は 3 時間、借りは 4 時間で半分）。
@@ -131,7 +127,7 @@ felt = Felt
 
 
 
--- | 読んだあとの感じがない理由。0 では埋めない（「数学修正」第 3 条）。
+-- | 読んだあとの感じがない理由。0 では埋めない。
 data MissingReason = NotAsked | NoAnswer | Interrupted
   deriving (Eq, Show)
 
@@ -209,7 +205,7 @@ emptyDay :: DayState
 emptyDay = DayState Nothing Nothing 0 0
 
 -- | 保存のための、ただの数の束。構成子を外に出さずに、状態をファイルに置いて戻すためのもの
--- （2026-10-28、時守が引擎の状態を保存するときに足した）。戻すときは 'restoreFatigue' が
+-- 復元時には 'restoreFatigue' が
 -- 範囲を確かめる（0〜1 の量、負でない長さ、借りの上限）。範囲の外の数は戻らない。
 -- * 保存と復元
 data FatigueSnapshot = FatigueSnapshot
@@ -338,7 +334,7 @@ settlePiece p burden d s =
   in worked { fsDay = day { dsUsed = dsUsed day + minutesValue d } }
 
 -- | 読むのではない活動（書く、作る）を、本当に過ごした時間 d 分で精算する。努力（R、E_day）は入るが、
--- その日の読む枠（dsUsed）は使わない（設計稿「运行者」の「非阅读的活动也计努力」。2026-10-28）。
+-- その日の読む枠（dsUsed）は使わない。
 settleWork :: Params -> Burden -> Minutes -> FatigueState -> FatigueState
 settleWork p burden d s =
   let day = fsDay s
@@ -375,12 +371,9 @@ lambdaNow :: Params -> FatigueState -> Double
 lambdaNow p s = lambdaOf p (fsR s) (uLiveNow p s)
 
 
--- | 夜の静けさを計算する（設計稿「数学修正」第 5 条）。
---
--- 静けさ = 自分の時間の中にいない、そして記録される対話の中にいない。とばりの中の対話は
--- 勘定に入れない（2026-10-22 には「醒着就是醒着」で勘定に入れることにしていたが、2026-10-23 に、第二ブロックの
--- 秘密の条件――とばりが下りたかどうかで表に出るものが変わらない――に合わせて変えた。
--- ユーザーが決めた。ここに渡す一言の時刻を記録される分に限るのは、呼ぶ側の仕事）。
+-- | Estimate quiet time outside independent activities and visible dialogue.
+-- The caller supplies only eligible timestamps. Excluded turns must not
+-- alter the observable recovery schedule.
 --
 -- 一言ごと（ユーザーのも、わたしのも）に、その時刻 t から [t, t + 20 分) を対話の区間と
 -- し、すべて合わせる（重なりは一度だけ）。自分の時間は、実行の生き死にではなく、論理の
@@ -417,7 +410,7 @@ quietMinutes window busy =
   in clampMinutes (total - sum (map overlap (unionIntervals busy)))
 
 
--- | 読んだ量を時間に換算する（設計稿「数学修正」第 4 条）。
+-- | 読んだ量を時間に換算する。
 --
 -- 650 字／分は日本語を「ふだんどおり、飛ばさずに読む」速さ（小林・川嶋 2018、
 -- BCCWJ-EyeTrack）で、精読ではない。中国語は 390 字／分（Brysbaert 2019 の中国語の

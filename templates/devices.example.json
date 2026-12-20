@@ -1,0 +1,11 @@
+{
+  "enabled": false,
+  "region_prefix": "region",
+  "home_wifi": "EXAMPLE-HOME",
+  "story_root": "",
+  "adapters": {
+    "akari": ["/ABSOLUTE/PATH/python3", "templates/device_demo.py", "akari"],
+    "mezamashi": ["/ABSOLUTE/PATH/python3", "templates/device_demo.py", "mezamashi"],
+    "nemonogatari": ["/ABSOLUTE/PATH/python3", "templates/device_demo.py", "nemonogatari"]
+  }
+}

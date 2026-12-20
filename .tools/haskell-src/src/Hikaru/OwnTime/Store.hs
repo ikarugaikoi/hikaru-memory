@@ -1,7 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
--- | 引擎の状態をファイルに置いて、戻す（2026-10-28。時守が本当に走るようになったので、R、U、借り、
--- 材料ごとの慣れと飽き、先行量 A、ドリフトを、運行と運行のあいだで持ち越すため）。
+-- | Persist engine state and restore it between runs.
 --
 -- 形は JSON（engine.json）。数は 'Unit' と 'Minutes' の確かめを通して戻す：範囲の外の数、NaN、無限大は
 -- 戻らない（'Left' で止まる。黙って直さない）。疲れのほうは 'Hikaru.OwnTime.Fatigue.restoreFatigue' が確かめる。
@@ -155,7 +154,7 @@ parseLedger p o = case KM.lookup "v" o of
     win <- stampField "windowStart" o
     inSeg <- bool "inSegment" o
     rest <- nullableField stampField "restUntil" o
-    -- v1（2026-10-28 05:45〜11:50）には、段の鍵、入れた運行、入りきらなかった分がない
+    -- v1 lacks the segment key, pending runs and overflow.
     seg <- case KM.lookup "segment" o of
       Nothing -> Right Nothing
       Just A.Null -> Right Nothing
@@ -242,8 +241,8 @@ describeMark (Situation place doing) = where_ ++ "，" ++ what
       Home -> "在家"
       Out w -> if T.null w then "在外面" else "在外面（" ++ T.unpack w ++ "）"
     what = case doing of
-      WithYou -> "跟你一起"
-      OnMyOwn -> "各做各的"
+      WithYou -> "一起做点事"
+      OnMyOwn -> "各忙各的"
       Asleep -> "睡了"
 
 describeChange :: Change -> String
@@ -271,7 +270,7 @@ talkValue tf = A.object
 
 parseTalk :: A.Object -> Parse TalkFile
 parseTalk o = case KM.lookup "v" o of
-  Nothing -> do  -- 2026-10-22 の形：最後の時刻だけ。どの会話かは分からない
+  Nothing -> do  -- Legacy state has just the most recent timestamp.
     t <- stamp "last" o
     Right (TalkFile (Just (Heard Nothing t)) False [t])
   Just (A.Number 2) -> do
@@ -314,7 +313,7 @@ marksValue m = A.object
       [ "first" A..= stampValue (Just (talkFirst t)), "since" A..= stampValue (Just (talkSince t))
       , "cancelled" A..= stampValue (talkCancelled t), "prevEnd" A..= stampValue (talkPrevEnd t) ]
 
--- | 読む。前の形（2026-10-22 の、一回の返事が終わるのを待つ形）からは、効いていた一筆だけを移し、待っていた一筆は外す
+-- | Migrate only the effective marker from the legacy format.
 -- （その条件は「一回の返事が終わったら」で、いまの「一分たったら」とは別のもの。外したことは、書き直すときに記録へ）。
 -- | 読む。返すのは、一筆、記録に残す知らせ、前の形だったか（前の形なら、次に書くときに新しい形で書き直す）。
 parseMarks :: A.Object -> Parse (Marks, [String], Bool)
@@ -349,7 +348,7 @@ parseMarks o = do
                           <*> (objectOrNull "set" w >>= \s -> maybe (Right Clear) (fmap Set . situationOf) s)
     talkOf t = Talk <$> stamp "first" t <*> stamp "since" t <*> stampOrNull "cancelled" t
                     <*> (if KM.member "prevEnd" t then stampOrNull "prevEnd" t else Right Nothing)
-    -- 2026-10-22 の夜の形の格
+    -- Legacy slot
     slotOf sl = do
       sess <- textOrNull "session" sl
       since <- stamp "since" sl
@@ -381,7 +380,7 @@ settleMarks p now lastTalk m = case mkWaiting m of
 parseState :: A.Object -> Parse TriggerState
 parseState o = do
   later <- case KM.lookup "v" o of
-    Nothing -> Right False  -- 2026-10-22 の最初の試運転の形（v がない）
+    Nothing -> Right False  -- Unversioned format
     Just (A.Number 2) -> Right True
     Just (A.Number 3) -> Right True
     Just _ -> Left "v: unsupported version"
@@ -426,11 +425,11 @@ stateValue ts = A.object
 describe :: Doko -> Decision -> String
 describe seen d = case d of
   DidStart OutingSession -> "开始：出门"
-  DidStart MorningSession -> "开始：早上比ユーザー先醒"
+  DidStart MorningSession -> "开始：早上先醒了"
   DidStart (MarkedSession Home) -> case seen of
-    Doko False _ _ -> "开始：先回家了，自己待着"
-    _ -> "开始：在家，各做各的"
-  DidStart (MarkedSession (Out w)) -> "开始：在外面等你" ++ (if T.null w then "" else "（" ++ T.unpack w ++ "）")
+    Doko False _ _ -> "开始：先回来了"
+    _ -> "开始：在家，各忙各的"
+  DidStart (MarkedSession (Out w)) -> "开始：在外面等一会儿" ++ (if T.null w then "" else "（" ++ T.unpack w ++ "）")
   DidPause -> "暂停：专心说话"
   DidResume why -> "继续：" ++ why
   DidEnd why -> "结束：" ++ why

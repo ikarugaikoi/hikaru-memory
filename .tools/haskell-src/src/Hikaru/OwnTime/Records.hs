@@ -1,14 +1,14 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 module Hikaru.OwnTime.Records
-  ( CompletionKind(..), completionText, completionOf, PieceStatus(..), pieceStatusOf, pieceStatusText,
-    pieceStatusWord, LandingFile(..), WorkDraft(..), landingOf, readLanding, exitObservation, keepFootprint,
-    keepStructured, retryFootprints, historyDay,
+  ( validPieceId, CompletionKind(..), completionText, completionOf, PieceStatus(..), pieceStatusOf, pieceStatusText,
+    pieceStatusWord, LandingFile(..), WorkDraft(..), landingOf, ExitSeen(..), readLanding, exitObservation, keepFootprint,
+    keepStructured, numberDrafts, retryFootprints, unreadableFootprintMarks, historyDay,
     historyShown, historyOutcome, historySegmentEnd, recordCompletion
   ) where
 
 import Control.Exception (IOException, try)
-import Control.Monad (forM_, unless, when)
+import Control.Monad (forM, forM_, unless, when)
 import Crypto.Hash (Digest, SHA256, hash)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as K
@@ -16,6 +16,7 @@ import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Lazy as BL
+import Data.List (sort)
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -41,11 +42,9 @@ import System.FilePath ((</>), takeDirectory)
 import System.IO (hPutStrLn, stderr)
 import System.IO.Error (catchIOError, isDoesNotExistError)
 
--- | 思ひ草の一篇の名前として使えるか（ファイル名になるので、/ と先頭の . を含まず、40 字まで）。
 validPieceId :: T.Text -> Bool
 validPieceId t = not (T.null t) && T.length t <= 40 && not ("/" `T.isInfixOf` t) && not ("." `T.isPrefixOf` t) && not ("\\" `T.isInfixOf` t)
 
--- | 書き置きの中身（起きたわたしが書いたもの）。時守のための分と、帳簿のための分。
 data LandingFile = LandingFile
   { lfLanding  :: Landing
   , lfItems    :: [ReportItem]       -- ^ materials（なければ material_id ほかの欄から一つ）
@@ -61,7 +60,7 @@ data LandingFile = LandingFile
 
 data WorkDraft = WorkDraft
   { wdId :: Maybe MaterialId
-  , wdFile :: Maybe T.Text
+  , wdFile :: Maybe (Either String T.Text)  -- ^ 書かれていない・null・空なら Nothing（稿は変えていない）。書いてあるのに文字でなければ Left
   , wdChange :: Maybe T.Text
   , wdKind :: Maybe T.Text
   , wdTitle :: Maybe T.Text
@@ -74,17 +73,28 @@ data WorkDraft = WorkDraft
   }
 
 workDraftOf :: A.Object -> WorkDraft
-workDraftOf o = WorkDraft (MaterialId <$> textField "piece_id" o) (textField "draft" o)
+workDraftOf o = WorkDraft (MaterialId <$> textField "piece_id" o) (draftField (KM.lookup "draft" o))
   (textField "change" o) (textField "kind" o) (textField "title" o) (textField "origin" o)
   (pieceStatusOf <$> textField "status" o) (textField "memo" o) (textField "how_to_run" o)
   (case KM.lookup "ran" o of { Just (A.Bool b) -> Just b; _ -> Nothing }) (textField "run_note" o)
 
-readLanding :: UTCTime -> FilePath -> IO (Maybe LandingFile)
-readLanding now rdir = do
+data ExitSeen = ExitConfirmed | ExitUnconfirmed
+
+draftField :: Maybe A.Value -> Maybe (Either String T.Text)
+draftField value = case value of
+  Nothing -> Nothing
+  Just A.Null -> Nothing
+  Just (A.String t) | T.null (T.strip t) -> Nothing
+                    | otherwise -> Just (Right t)
+  Just _ -> Just (Left "draft 不是文字")
+
+readLanding :: ExitSeen -> UTCTime -> FilePath -> IO (Maybe LandingFile)
+readLanding seen now rdir = do
   l <- loadObject (rdir </> "landing.json")
   case l of
     Got o -> pure (Just (landingOf now o))
     Absent -> pure Nothing
+    Bad why | ExitConfirmed <- seen -> pure (Just (landingOf now KM.empty) { lfReview = Just ("landing.json が読めない（" ++ why ++ "）") })
     Bad why -> invalidFile (rdir </> "landing.json") why
 
 landingOf :: UTCTime -> A.Object -> LandingFile
@@ -94,7 +104,6 @@ landingOf now o = parsed
     textOr k fields = case KM.lookup k fields of { Just (A.String t) | not (T.null t) -> Just t; _ -> Nothing }
     unitOr k fields = numberOr k fields >>= unit
     parsed =
-      -- delivered の欄は、もう判断に使わない（交付は正の分から決める）。なくても読める
       let delivered = case KM.lookup "delivered" o of { Just (A.Bool b) -> b; _ -> False }
           step = case textOr "willing" o of
             Just "continue" -> Just (Stay Continue)
@@ -108,7 +117,6 @@ landingOf now o = parsed
             Just n | n > 0 -> Just n
             _ -> if step == Just (Leave RestFirst) then Just (pRRestHalf defaultParams) else Nothing
           next = fmap (\n -> addUTCTime (realToFrac (n * 60)) now) nextMin
-          -- minutes は 0 以上の有限の数でなければならない（ない、負、数でない → 読めない項目。Codex の再々審査）
           validMinutes x = case numberOr "minutes" x of
             Just n | n >= 0, not (isNaN n), not (isInfinite n) -> Just n
             _ -> Nothing
@@ -128,7 +136,6 @@ landingOf now o = parsed
             Just "keep" -> Just KeepGoing
             Just "let_go" -> Just LetGo
             _ -> Nothing
-          -- 元の配列の数で数える（オブジェクトでない項目も、読めない項目として数える。Codex の審査 38）
           (workRaw, workAll) = case KM.lookup "works" o of
             Just (A.Array xs) -> let all' = foldr (:) [] xs in ([ x | A.Object x <- all' ], length all')
             Nothing -> ([], 0)
@@ -142,36 +149,38 @@ landingOf now o = parsed
           droppedW = workAll - length works
       in LandingFile (Landing (delivered || not (null works)) enough next False) items step rechoice (dropped + droppedW) (unitOr "self_report" o) works (map workDraftOf workRaw) Nothing [ (wiMaterial w, wiMinutes w) | w <- works ]
 
--- | 子が去ったあとに見えること：書き置きがあれば落ち着いた、なければ消えた。
-exitObservation :: UTCTime -> FilePath -> Run -> IO (Observation, Maybe LandingFile)
-exitObservation now work r = do
-  lf <- readLanding now (runDirOf work r)
+exitObservation :: RunEnv -> UTCTime -> ExitSeen -> Run -> IO (Observation, Maybe LandingFile)
+exitObservation env now seen r = do
+  let rdir = runDirOf (reWork env) r
+  lf <- readLanding seen now rdir
   let held l why = pure (Arrived (runId r) (Landing False False Nothing True), Just l { lfItems = [], lfWorks = [], lfReview = Just why })
   case lf of
-    -- 読めない項目があれば：書き置きはそのまま残し、数には入れず、この段はここで止める（人が見る。Codex の再審査 2）
+    Just l | Just why <- lfReview l -> held l why
     Just l | lfDropped l > 0 -> held l ("materials／works に読めない項目が " ++ show (lfDropped l) ++ " つ")
-    -- 第一版では、一コマで読むのと書く・作るのを混ぜない。混ざっていたら、どちらが先か分からないので、入れずに残す
-    -- （Codex の審査 38 の第三類。自分の稿を読み直す・エラーを見るのは書く・作るのうち）
     Just l | any ((> 0) . riMinutes) (lfItems l) && any ((> 0) . wiMinutes) (lfWorks l) -> held l "一コマに、読むのと書く・作るが混ざっている"
-    -- 書いた・作った分は、このコマの本当の時間までに核定する（報告どおりの分は lfReported に残す）。読んだ分は全部入る
-    -- （超えた分は A になる）。帳簿・足跡・交付の判断は、この核定した分を使う
     Just l -> do
       let wall = max 0 (realToFrac (diffUTCTime now (runStartedAt r)) / 60) :: Double
           capWorks _ [] = []
           capWorks left (w : ws) = let d = min left (max 0 (wiMinutes w)) in w { wiMinutes = d } : capWorks (left - d) ws
           l' = l { lfWorks = capWorks wall (lfWorks l) }
-      -- 交付があったかは、正の分の材料か書いた・作ったものがあるかだけで決める（delivered の欄は使わない）
       pure (Arrived (runId r) ((lfLanding l') { landDelivered = any ((> 0) . riMinutes) (lfItems l') || any ((> 0) . wiMinutes) (lfWorks l') }), Just l')
     Nothing -> do
-      th <- throttledUntil now (runDirOf work r </> "result.json")
+      let resultPath = rdir </> "result.json"
+      loaded <- loadObject resultPath
+      result <- case loaded of
+        Bad why | ExitConfirmed <- seen -> do
+          raw <- B.readFile resultPath
+          unless (BC.all (`elem` (" \t\r\n" :: String)) raw) $
+            runLog (reDir env) now (resultPath ++ " 读不了（" ++ why ++ "）。子进程已经退出，按没有结果收尾，文件原样留着")
+          pure Absent
+        _ -> pure loaded
+      th <- throttledUntil now resultPath result
       pure $ case th of
         Just resumeAt -> (Throttled resumeAt, Nothing)
         Nothing -> (Vanished, Nothing)
 
--- | result.json の api_error_status が 429（订阅の窓が尽きた）なら Just。戻る時刻は「resets 7:50am (Asia/Tokyo)」の形から読む（読めなければ Nothing のまま Just）。
-throttledUntil :: UTCTime -> FilePath -> IO (Maybe (Maybe UTCTime))
-throttledUntil now path = do
-  l <- loadObject path
+throttledUntil :: UTCTime -> FilePath -> Load A.Object -> IO (Maybe (Maybe UTCTime))
+throttledUntil now path l =
   case l of
     Bad why -> invalidFile path why
     Got o | Just (A.Number 429) <- KM.lookup "api_error_status" o -> pure (Just (resetAt (fromMaybe "" (textField "result" o))))
@@ -200,7 +209,6 @@ throttledUntil now path = do
     readInt xs = if not (null xs) && all (`elem` ("0123456789" :: String)) xs then Just (read xs) else Nothing
 
 
--- | footprint.md を、その日の .みちくさ/YYYY-MM-DD.md.b64 に封をして書き足す。
 removePending :: FilePath -> IO ()
 removePending path = removeFile path `catchIOError` \err ->
   if isDoesNotExistError err then pure () else ioError err
@@ -225,7 +233,7 @@ keepFootprint env now r = do
    Just text -> do
     if B.null (BC.strip text) then finishAbsent else do
       pending <- filePresent pendingMark
-      unless pending $ writeFile pendingMark (show (runSlot r) ++ " " ++ iso8601Show (runStartedAt r) ++ "\n")
+      unless pending $ writeAtomic pendingMark (BL.fromStrict (TE.encodeUtf8 (T.pack (show (runSlot r) ++ " " ++ iso8601Show (runStartedAt r) ++ "\n"))))
       hd <- houseDayOf (runStartedAt r)
       let day = houseDayDate hd
           dirM = dataRoot (reConfig env) </> ".みちくさ"
@@ -245,9 +253,6 @@ keepFootprint env now r = do
           removePending pendingMark
           runLog (reDir env) now "足迹写进了みちくさ"
 
--- | 書き置きの footprints（五つの欄）を型に読み、読めたものを .みちくさ/YYYY-MM-DD.footprints.jsonl.b64 にしまう
--- （一行一つ、封をして。同じ運行の行は二度入れない）。読めなかった行は、書き置きに残したまま記録に一行書く（帳簿には
--- 関わらないので、段は止めない）。2026-10-28、第四ブロックの五つの欄。
 keepStructured :: RunEnv -> UTCTime -> Run -> LandingFile -> [(MaterialId, Int)] -> IO ()
 keepStructured env now r lf drafts = do
   let rdir = runDirOf (reWork env) r
@@ -278,38 +283,54 @@ keepStructured env now r lf drafts = do
     Absent -> pure ()
     Bad why -> invalidFile (rdir </> "landing.json") why
 
--- | 前に書けなかった足跡（footprint.pending の印があるもの）を、もう一度試す。
+numberDrafts :: RunEnv -> UTCTime -> Run -> [(MaterialId, Int)] -> IO ()
+numberDrafts env now r kept = do
+  hd <- houseDayOf (runStartedAt r)
+  let RunId rid = runId r
+      path = dataRoot (reConfig env) </> ".みちくさ" </> (formatTime defaultTimeLocale "%Y-%m-%d" (houseDayDate hd) ++ ".footprints.jsonl.b64")
+      mine = T.pack ("run-" ++ show rid ++ "-")
+      fix line = case A.decodeStrict line of
+        Just (A.Object o)
+          | Just step <- textField "step" o, mine `T.isPrefixOf` step
+          , Just m <- textField "material" o, Just n <- lookup (MaterialId m) kept, n > 0
+          , Just (A.Object visit) <- KM.lookup "visit" o, textField "opened" visit == Just "worked"
+          , KM.lookup "draft" visit == Just (A.Number 0) ->
+              BL.toStrict (A.encode (A.Object (KM.insert "visit" (A.Object (KM.insert "draft" (A.toJSON n) visit)) o)))
+        _ -> line
+  there <- filePresent path
+  when there $ withRecordBytes env path "" (runLog (reDir env) now ("五栏的档 " ++ path ++ " 解不开，补存的稿号没有改")) $ \store plain -> do
+    let fixed = BC.intercalate "\n" (map fix (BC.split '\n' plain))
+    unless (fixed == plain) $ do
+      Store.backup store path
+      writeSealed path fixed
+      runLog (reDir env) now "五栏里补存的篇，稿号改好了"
+
 retryFootprints :: RunEnv -> UTCTime -> Maybe RunId -> IO ()
 retryFootprints env now activeRun = do
-  names <- listDirectory (reWork env </> "runs")
-  forM_ [ n | n <- names, not (null n), all (`elem` ['0' .. '9']) n ] $ \n -> do
-    let mark = reWork env </> "runs" </> n </> "footprint.pending"
-    when (Just (RunId (read n)) /= activeRun) $ do
-      pending <- missingAsNothing (readFile mark)
-      forM_ pending $ \body -> case words body of
-        [slot, at] | all (`elem` ['0' .. '9']) slot, Just t <- iso8601ParseM at ->
-          keepFootprint env now (Run (RunId (read n)) (SegKey t OutingSession) (read slot) t)
-        _ -> invalidFile mark "expected '<nonnegative slot> <ISO-8601 timestamp>' in footprint.pending"
+  marks <- footprintMarks env
+  forM_ [ r | (rid, Just r) <- marks, Just rid /= activeRun ] (keepFootprint env now)
+
+unreadableFootprintMarks :: RunEnv -> IO [Int]
+unreadableFootprintMarks env = do
+  marks <- footprintMarks env
+  pure [ n | (RunId n, Nothing) <- marks ]
+
+footprintMarks :: RunEnv -> IO [(RunId, Maybe Run)]
+footprintMarks env = do
+  names <- maybe [] id <$> missingAsNothing (listDirectory (reWork env </> "runs"))
+  fmap concat $ forM (sort [ read n :: Int | n <- names, not (null n), all (`elem` ['0' .. '9']) n ]) $ \n -> do
+    body <- missingAsNothing (B.readFile (reWork env </> "runs" </> show n </> "footprint.pending"))
+    pure [ (RunId n, markOf n (BC.unpack raw)) | Just raw <- [body] ]
+  where
+    markOf n raw = case words raw of
+      [slot, at] | all (`elem` ['0' .. '9']) slot, Just t <- iso8601ParseM at -> Just (Run (RunId n) (SegKey t OutingSession) (read slot) t)
+      _ -> Nothing
 
 
--- 学参数の歴史 ---------------------------------------------------------------------------
 --
--- 設計稿「数学修正」第 5 条と第 10 条（ユーザーの案）。あとで参数を学ぶとき、分析するときだけに開くもの。
 --
---   * 置き場所は ~/.local/state/hikaru/history/（状態の置き場所の隣。試すときは、試しの状態の隣に）。ひかるの外。
---   * days.jsonl：HouseDay を閉じるたびに一行。その夜に数えた静けさ d、凍結した U_m・B_day・D_start、自評、
---     その日の努力 E と読んだ換算、日の終わりの U・借り・R。
---   * choices.jsonl：コマごとに。起こしたときに並べた候補（値、重み、★）と、終わったときに何をしたか
---     （読んだ・書いたもの、気持ち、再議の答え、どう終わったか）、段がなぜ終わったか。どれにも版（この程序の sha256）。
---   * 時守は書くだけで、読まない（ここを読んで決めることは一つもない）。開場の wake、recall の索引、みちくさ、
---     「過一阵回頭看」も、ここには触れない。
---   * 会話の始まりと終わりの時刻は書かない（とばりのことが、ここから分からないように）。夜の d は、
---     帳簿がもう数え終えた一つの数だけ。
---   * 書けなくても、時守は止まらない（英語の詳細を標準エラーと run.log に残す）。書いたあとで落ちると、同じ日・同じ回の行が
---     二度入ることがある。分析するときに、日・回で一つにまとめる。
 
 
--- | この程序の版（実行ファイルの sha256 の頭 16 字）。読めない版を正常値として書かない。
 selfVersion :: IO String
 selfVersion = do
   path <- getExecutablePath
@@ -338,7 +359,6 @@ appendHistory env now file fields = do
       runLog (reDir env) now detail `catchIOError` \logError ->
         hPutStrLn stderr ("RuntimeError: cannot write learning history warning: " ++ show logError)
 
--- | 一日を閉じたときの一行。before は EndDay の直前、after は直後の疲れ。
 historyDay :: RunEnv -> UTCTime -> UTCTime -> FatigueSnapshot -> FatigueSnapshot -> IO ()
 historyDay env now dayStartT before after =
   let day = maybe "?" (formatTime defaultTimeLocale "%Y-%m-%d" . houseDayDate) (houseDayFromJST (utcToLocalTime jstZone dayStartT))
@@ -353,7 +373,6 @@ historyDay env now dayStartT before after =
        , "E_day" A..= snapDayEffort before, "read_min" A..= snapDayUsed before
        , "U_end" A..= snapU after, "debt_end" A..= snapDebt after, "R_end" A..= snapR after ]
 
--- | 起こしたときに並べたもの。
 historyShown :: RunEnv -> UTCTime -> Run -> Double -> Ledger -> [Proposal] -> IO ()
 historyShown env now r seed lg props =
   let RunId rid = runId r
@@ -365,7 +384,6 @@ historyShown env now r seed lg props =
                                     , "value" A..= prValue pr, "weight" A..= prWeight pr, "picked" A..= prPicked pr ]
                           | pr <- props ] ]
 
--- | 終わったときに何をしたか。how は完了の記録と同じ。
 historyOutcome :: RunEnv -> UTCTime -> Run -> CompletionKind -> Maybe LandingFile -> IO ()
 historyOutcome env now r how mlf =
   let RunId rid = runId r
@@ -394,7 +412,6 @@ historyOutcome env now r how mlf =
       Leave Enough -> "enough"
       Leave RestFirst -> ("rest" :: T.Text)
 
--- | 段が終わったとき（終わったわけ）。
 historySegmentEnd :: RunEnv -> UTCTime -> Segment -> EndReason -> IO ()
 historySegmentEnd env now seg why =
   appendHistory env now "choices.jsonl"
@@ -402,13 +419,10 @@ historySegmentEnd env now seg why =
     , "reason" A..= show why, "slots" A..= segSlots seg, "failures" A..= segFailures seg ]
 
 
--- | 完了の記録（done.jsonl に一行。同じ運行は二度書かない）。how は、ふつうに終わった／途中で止めた／
--- 結果を残さずに落ちた／待核対／窓が尽きた。始まりはコマの記録の時刻、終わりは終わったのを見た時刻（十秒ほどずれる）。
 recordCompletion :: RunEnv -> UTCTime -> Run -> Phase -> Observation -> Maybe LandingFile -> IO ()
 recordCompletion env now r ph o mlf = do
   let path = reDir env </> "done.jsonl"
       RunId rid = runId r
-      -- 止めるよう頼んだあと（時間切れでも、頼まれてでも）に終わったものは、途中でやめたもの（Codex の復審 40、F2）
       asked = case ph of { Settling _ _ _ -> True; _ -> False }
       how :: CompletionKind
       how = case (o, mlf) of
@@ -419,7 +433,6 @@ recordCompletion env now r ph o mlf = do
         _ | asked -> Interrupted
         _ -> Failed
   old <- readDone (reDir env) now
-  -- 同じ回かどうかは、行を読んで run の値で見る（鍵の並びに頼らない。Codex の復審 40、F1）。壊れた行は復旧できなければ止める
   let sameRun object = case KM.lookup "run" object of
         Just (A.Number n) -> n == fromIntegral rid
         _ -> False
@@ -428,6 +441,7 @@ recordCompletion env now r ph o mlf = do
     lo <- case land of
       Got x -> pure (Just x)
       Absent -> pure Nothing
+      Bad _ | how == NeedsReview -> pure Nothing
       Bad why -> invalidFile (runDirOf (reWork env) r </> "landing.json") why
     let txt k = maybe A.Null (maybe A.Null A.String . textField k) lo
         line = A.object

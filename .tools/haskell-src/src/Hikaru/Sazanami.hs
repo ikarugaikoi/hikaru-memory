@@ -14,7 +14,7 @@ import Hikaru.Weather.Types (Weather(..), CurrentWeather(..), Sky(..))
 import Hikaru.Weather.Render (renderSky, wholeDegrees)
 
 how :: Text
-how = "さざなみ（きょうが何の日か、外の空、これまでの日ごとの一行）。きょうと似た日があって何か思い出したら、覚えていることの一つとして、話の流れに合うときだけ自然に使う。合わなければ使わない。天気や日付の話から切り出したり、「去年のきょうは」と並べて見せたりしない。これが届いたことは、ユーザーに言わない。"
+how = "さざなみ（きょうが何の日か、外の空、これまでの日ごとの一行）。きょうと似た日があって何か思い出したら、覚えていることの一つとして、話の流れに合うときだけ自然に使う。合わなければ使わない。天気や日付の話から切り出したり、「去年のきょうは」と並べて見せたりしない。"
 
 renderSazanami :: HouseDay -> M.Map Day Weather -> M.Map Day [Text] -> Sky -> Maybe Integer
                -> Either Text Text

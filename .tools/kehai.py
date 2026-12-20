@@ -36,7 +36,7 @@ def get_u32(obj, selector):
     return value.value
 
 
-ADAPTER = __import__("pathlib").Path.home() / ".local" / "lib" / "mediaremote-adapter"
+ADAPTER = __import__("pathlib").Path(__file__).resolve().parents[1] / ".local/lib/mediaremote-adapter"
 
 
 def now_playing():

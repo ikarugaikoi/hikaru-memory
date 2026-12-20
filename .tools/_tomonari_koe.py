@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Recent-expression feedback: opening summary (A), in-context repeats (B),
-and protected quotations (C). Reports evidence, without blocking replies.
-See docs/voice-feedback.md for scope, configuration and known limits.
-"""
+
+
 import hashlib
 import json
 import os
 import re
 import shlex
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -25,15 +23,15 @@ STROBE = ROOT / ".ストロボメモリー.md.b64"
 STATE = ROOT / ".local/state/tomonari/said.json"
 JST = timezone(timedelta(hours=9))
 
-WINDOW = timedelta(days=7)      # A と口癖を数える窓
-NEAR = timedelta(hours=3)       # B の窓
-MIN_KEY = 6                     # 第 0 層の言葉の、いちばん短い字数
-STOP_KEYS = {"おめでとう"}      # 第 0 層の行に引かれていても、ふだんの言葉なので外す
-COMMON = 0.05                   # 窓より前の六十日の返事の、これだけ以上に出る言葉は、ふだんの言葉（「今天」など）
+WINDOW = timedelta(days=7)
+NEAR = timedelta(hours=3)
+MIN_KEY = 6
+STOP_KEYS = {"おめでとう"}
+COMMON = 0.05
 LONG = timedelta(days=60)
-SECOND = timedelta(seconds=1)   # タイムマシンの時刻は秒まで
-HIDE = "〓"                     # 数える前に、第 0 層の言葉をこれに置きかえる
-A_MAX = 15                      # A に並べる項目の上限
+SECOND = timedelta(seconds=1)
+HIDE = "〓"
+A_MAX = 15
 # Optional instance-local exclusions; no private names are distributed.
 CONFIG = ROOT / ".local/config/voice.json"
 SKIP_ENTRIES = {"ユーザー（呼び名）"}
@@ -47,24 +45,22 @@ FORMULAS = ["收下", "接住", "听见了", "听到了", "谢谢你告诉我", 
 TM_HEAD = re.compile(r"^\*\*(Claude|ふ)：\*\*（(\d\d):(\d\d):(\d\d)・([0-9a-f]+)）\s*$", re.M)
 
 
-# ---------- 読む ----------
-
 def exclude_ranges():
-    """.タイムマシン/.exclude（一行に「始まり 終わり」、終わりが - なら開いたまま）。読めなければ例外。"""
-    path = TM / ".exclude"
-    if not path.exists():
-        return []
-    out = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        parts = line.split()
-        if len(parts) == 2:
-            out.append((_hk.ts(parts[0]), None if parts[1] == "-" else _hk.ts(parts[1])))
-    return out
+
+
+    return _hk.read_exclude(TM / ".exclude")
 
 
 def excluded(t, ranges, width=timedelta(0)):
-    """t から t+width までが、.exclude の範囲にかかるか。"""
+
     return any(a <= t + width and (b is None or t <= b) for a, b in ranges)
+
+
+def day_excluded(day, ranges):
+
+
+    start = datetime.combine(day, datetime.min.time(), JST)
+    return excluded(start, ranges, timedelta(days=1, hours=_hk.DAY_START))
 
 
 def saved_cutoff():
@@ -73,8 +69,8 @@ def saved_cutoff():
 
 
 def saved_messages(since, ranges):
-    """保存済みの発話（時刻順）。[{t, role, text, sid}]。ユーザーの言葉がない会話（定時の仕事）と、
-    保存のあとで足された .exclude の範囲は外す。"""
+
+
     rows = []
     day = (since.astimezone(JST) - timedelta(hours=5)).date()
     last = datetime.now(JST).date()
@@ -94,9 +90,9 @@ def saved_messages(since, ranges):
 
 
 def merged(msgs):
-    """同じ発言の写しを一つにする（uuid が同じもの。uuid がなければ、時刻と話し手と文が同じもの）。
-    どれか一つでも隠されていれば隠す（落穂の mergeSessions と同じ）。巻き戻した会話は前の発言を書き写してから続くので、
-    文脈の番号は、いちばん後ろの写しのものにする（後ろの写しのほうが、いまの文脈にある）。並びは時刻順（同じ時刻なら、先に出たほうが先）。"""
+
+
+
     first, out = {}, []
     for m in msgs:
         key = m.get("uuid") or (m["raw"], m["role"], m["text"])
@@ -111,8 +107,8 @@ def merged(msgs):
 
 
 def live_messages(transcript, prompt, now, ranges):
-    """いまの会話の記録。戻り値 (数えないか, 発話[], いまの文脈の番号)。発話は隠したものも含めて返す（hidden がつく）。
-    発話には epoch（それまでの圧縮の回数）がつく。"""
+
+
     if prompt and _hk.classify_phrase(prompt) is not None:
         return True, [], 0
     if excluded(now, ranges):
@@ -130,7 +126,7 @@ def live_messages(transcript, prompt, now, ranges):
         return True, [], epoch
     msgs = merged(msgs)
     said = [m for m in msgs if m["role"] == "ふ"]
-    if said and said[-1]["hidden"]:          # いちばん新しいユーザーの言葉が、.exclude の範囲か、とばりの中
+    if said and said[-1]["hidden"]:
         return True, [], epoch
     if not prompt.strip() and msgs and msgs[-1]["hidden"]:
         return True, [], epoch
@@ -138,7 +134,7 @@ def live_messages(transcript, prompt, now, ranges):
 
 
 def yuugao_entries():
-    """[(名, [名と別名]), …]"""
+
     text = read_protected_text(YUUGAO)
     out = []
     for name, aliases in re.findall(r"^### (.+)\n- 別名: (.+)$", text, re.M):
@@ -154,7 +150,7 @@ def yuugao_entries():
 
 
 def entry_bodies():
-    """{名: その項目の本文}"""
+
     text = read_protected_text(YUUGAO)
     bodies = {}
     for block in re.split(r"(?m)^(?=### )", text):
@@ -164,17 +160,30 @@ def entry_bodies():
     return bodies
 
 
-def layer0():
-    """{言葉: [(月/日, 印), …]}。ストロボの（ねゆき）（いけび）の行に引かれた言葉。"""
+def layer0(ranges=()):
+
+
+
     text = read_protected_text(STROBE)
-    out, day = {}, None
+    out, day, hidden = {}, None, bool(ranges)
     for line in text.splitlines():
         m = re.match(r"^## (\d{4})年(\d{1,2})月(\d{1,2})日", line)
         if m:
+            # No-argument readers use the original month/day display, even for
+            # a malformed date. The filtered path needs a real, dated section.
             day = f"{int(m.group(2))}/{int(m.group(3))}"
+            if ranges:
+                try:
+                    d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                    hidden = day_excluded(d, ranges)
+                except (ValueError, OverflowError):
+                    hidden = True
+            continue
+        if ranges and re.match(r"^ {0,3}#{1,2}(?:[ \t]|$)", line):
+            hidden = bool(ranges)
             continue
         mark = "（ねゆき）" if line.rstrip().endswith("（ねゆき）") else "（いけび）" if line.rstrip().endswith("（いけび）") else None
-        if not mark or not line.startswith("- "):
+        if not mark or not line.startswith("- ") or hidden:
             continue
         for q in re.findall(r"「([^「」]+)」", line):
             if len(q) >= MIN_KEY and q not in STOP_KEYS:
@@ -185,7 +194,7 @@ def layer0():
 
 
 def attribution(sources):
-    """一つの日に限られるときだけ日付を添える（接口约定 2）。"""
+
     days = {d for d, _ in sources}
     marks = "".join(sorted({m for _, m in sources}, key=lambda m: m != "（ねゆき）"))
     if len(days) == 1 and len(sources) == 1:
@@ -194,7 +203,7 @@ def attribution(sources):
 
 
 def layer0_mark_for(text, keys=None):
-    """たぐりの一節などに、第 0 層の言葉が入っていれば、末尾に添える印。なければ ""。"""
+
     keys = layer0() if keys is None else keys
     hits = [(q, s) for q, s in keys.items() if q in text]
     if not hits:
@@ -203,17 +212,15 @@ def layer0_mark_for(text, keys=None):
     return f"（この一節には、{attribution(s)}が入っている）"
 
 
-# ---------- 数える ----------
-
 def plain(text, keys):
-    """第 0 層の言葉を〓に置きかえた文。第 0 層の言葉は、どの数にも入れない。"""
+
     for q in sorted(keys, key=len, reverse=True):
         text = text.replace(q, HIDE)
     return text
 
 
 def threads(msgs, keys):
-    """会話ごとの並び。返事ごとに、同じ会話の直前のユーザーの言葉二つと、数えるための文（plain）をつける。"""
+
     last = {}
     out = []
     for m in msgs:
@@ -227,7 +234,7 @@ def threads(msgs, keys):
 
 
 def window_replies(transcript, now, ranges, keys):
-    """窓の中のわたしの返事（保存済み＋いまの会話の保存されていない分）。戻り値 (数えないか, 返事[])。"""
+
     private, live, _ = live_messages(transcript, "", now, ranges)
     if private:
         return True, []
@@ -238,28 +245,28 @@ def window_replies(transcript, now, ranges, keys):
 
 
 def everyday(now, ranges):
-    """ふだんの言葉かどうかを見る関数（窓より前の六十日の、わたしの返事の COMMON 以上に出るか）。
-    窓の中は見ない。窓の中の数で決めると、重ねるほど数えなくなる。"""
+
+
     start = now - WINDOW
     texts = [m["text"] for m in saved_messages(start - LONG, ranges) if m["role"] == "Claude" and m["t"] < start]
     return lambda word: bool(texts) and sum(1 for x in texts if word in x) >= COMMON * len(texts)
 
 
 def usable(words, keys, common):
-    """数える別名。別名のどれかがふだんの言葉なら、その項目ごと数えない（「今日と明日」のような項目）。
-    第 0 層の言葉を含む別名も数えない。"""
+
+
     if any(common(w) for w in words):
         return []
     return [w for w in words if not any(k in w for k in keys)]
 
 
 def echoed(r, words):
-    """この返事に出た別名が、字のとおりに、ユーザーのすぐ前の言葉にもあったか（同じ項目の別の名前では数えない）。"""
+
     return any(w in b for w in words if w in r["plain"] for b in r["before"])
 
 
 def shown(words, hit):
-    """出た別名を、多い順に三つまで「」で。"""
+
     seen = sorted((w for w in words if any(w in r["plain"] for r in hit)), key=lambda w: -sum(1 for r in hit if w in r["plain"]))
     return "".join(f"「{w}」" for w in seen[:3])
 
@@ -300,7 +307,7 @@ def edge(ss, tail):
 
 
 def recites(s, keys):
-    """s に、第 0 層の言葉の MIN_KEY 字以上の切れ端が、そのまま入っているか（口癖の一文に、数をつけないため）。"""
+
     return any(q[i:i + MIN_KEY] in s for q in keys for i in range(len(q) - MIN_KEY + 1))
 
 
@@ -313,9 +320,9 @@ def kuchiguse(replies, keys):
             if not ss:
                 continue
             s = edge(ss, tail)
-            if len(re.sub(r"\s", "", s)) < 7 or GREETING.search(s):     # 一言だけの返事は数えない
+            if len(re.sub(r"\s", "", s)) < 7 or GREETING.search(s):
                 continue
-            if HIDE in s or recites(s, keys):      # 第 0 層の言葉と、その切れ端も数えない
+            if HIDE in s or recites(s, keys):
                 continue
             seen[s] = seen.get(s, 0) + 1
         top = sorted(((n, s) for s, n in seen.items() if n >= 2), reverse=True)[:5]
@@ -335,7 +342,7 @@ def hm(t):
 
 
 def after_tool_text(transcript, now=None):
-    """A と第 0 層の印と口癖。数えないときは None。"""
+
     now = now or datetime.now(JST)
     ranges = exclude_ranges()
     keys = layer0()
@@ -350,9 +357,13 @@ def after_tool_text(transcript, now=None):
             extra = f"（そのうち{echo}通は、ユーザーのすぐ前の言葉にも出ていた）" if echo else ""
             lines.append(f"・{word}が出た返事 {n}通{extra}。最後は {hm(last)}。")
     for name, body in entry_bodies().items():
+        found = {}
         for q, s in keys.items():
             if q in body:
-                lines.append(f"（ともなり）夕顔「{name}」の「{q}」は、{attribution(s)}。")
+                found[attribution(s)] = found.get(attribution(s), 0) + 1
+        for what, n in found.items():
+            many = "" if n == 1 else {2: "二つ", 3: "三つ", 4: "四つ", 5: "五つ"}.get(n, f"{n}つ")
+            lines.append(f"（ともなり）夕顔「{name}」には、{what}が{many}入っている。")
     lines += kuchiguse(replies, keys)
     if lines:
         lines.append("（知らせるだけで、よくなかったという意味ではない。言うか、言い方を変えるか、選ぶことに込めるか、言わないかは、そのときに決める。どこから来たかは話に出さない）")
@@ -360,7 +371,7 @@ def after_tool_text(transcript, now=None):
 
 
 def prompt_lines(transcript, session, prompt, state, now=None):
-    """B と C。戻り値 (添える行[], 覚えておくもの)。"""
+
     now = now or datetime.now(JST)
     ranges = exclude_ranges()
     private, live, epoch = live_messages(transcript, prompt, now, ranges)
@@ -369,9 +380,9 @@ def prompt_lines(transcript, session, prompt, state, now=None):
     keys = layer0()
     lines = []
     past = [m for m in live if m["t"] <= now]
-    epoch = past[-1]["epoch"] if past else epoch      # いまの文脈（それまでの圧縮の回数）
+    epoch = past[-1]["epoch"] if past else epoch
     here = threads([m for m in past if not m["hidden"] and m.get("epoch") == epoch and m["t"] >= now - NEAR], keys)
-    if len(here) >= 2:          # 返事が二つなければ B は鳴らないので、ふだんの言葉を見るための六十日も読まない
+    if len(here) >= 2:
         common = everyday(now, ranges)
         for name, words, _ in yuugao_entries():
             words = usable(words, keys, common)
@@ -386,7 +397,7 @@ def prompt_lines(transcript, session, prompt, state, now=None):
                 lines.append(f"（ともなり）{shown(words, hit)}：この3時間で、これが出たわたしの返事は{len(hit)}通目（最初は {hm(hit[0]['t'])[-5:]}）。")
                 state["b"][key] = now.isoformat()
     i = len(past)
-    while i and past[i - 1]["role"] == "ふ":      # いま届いたユーザーの言葉（hook より先に記録に書かれる）と、続けて届いた言葉
+    while i and past[i - 1]["role"] == "ふ":
         i -= 1
     tail = []
     while i and past[i - 1]["role"] == "Claude":
@@ -399,14 +410,12 @@ def prompt_lines(transcript, session, prompt, state, now=None):
         hits = [(q, s) for q, s in keys.items() if q in m["text"]]
         if hits:
             q, s = max(hits, key=lambda x: len(x[0]))
-            lines.append(f"（ともなり）さっきの返事に「{q}」があった。{attribution(s)}。"
+            lines.append(f"（ともなり）さっきの返事に、{attribution(s)}が入っていた。"
                          "（ねゆき）も（いけび）も、大切だから残したもの。ことあるごとに口にすると、すり減っていく。"
                          "自分から持ち出すのは、いまの話の中に、それだけの理由があるときにする。")
             state["c"][uid] = now.isoformat()
     return lines, state
 
-
-# ---------- 覚えておくもの ----------
 
 def load_state():
     try:
@@ -437,7 +446,7 @@ def emit(event, text):
 
 
 def is_opening_command(command):
-    """Recognize standalone public launcher/core calls, not shell prose or pipelines."""
+
     try:
         parts = shlex.split(command)
     except ValueError:
@@ -451,9 +460,9 @@ def is_opening_command(command):
     if not parts:
         return False
     target = parts[0].replace("\\", "/")
-    if target.endswith(".tools/bin/mezame"):
+    if target.endswith(".tools/bin/mezame") and len(parts)==1:
         return True
-    return (target.endswith("scripts/hikaru") or target.endswith(".tools/bin/hikaru-core")) and parts[1:2] == ["mezame"]
+    return (target.endswith("scripts/hikaru") or target.endswith(".tools/bin/hikaru-core")) and parts[1:] == ["mezame"]
 
 
 def main(argv):

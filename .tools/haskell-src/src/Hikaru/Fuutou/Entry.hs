@@ -1,9 +1,11 @@
 -- | The former launcher's policy, decided before any record IO. Only append
--- and diary can request a language check; only the two Python tools can exec.
+-- and diary request a language check here; close checks the lines it adds
+-- inside the record lock (Core.languageCheck), and only close keeps --lang-ok
+-- in its arguments for that. Only the two Python tools can exec.
 {-# LANGUAGE OverloadedStrings #-}
 module Hikaru.Fuutou.Entry
   ( FuutouPlan, LanguageCommand(..), LanguageCheck(..), LanguageOptionError(..)
-  , planFuutou, runFuutou, languageArguments, languageOptionMessage
+  , planFuutou, runFuutou, languageArguments, languageOptionMessage, runLanguageCheck
   ) where
 
 import Control.Exception (IOException, try)
@@ -36,18 +38,19 @@ instance FromJSON CheckReceipt where
   parseJSON = withObject "language check receipt" $ \fields -> CheckReceipt <$> fields .: "stopped"
 
 languageOptionMessage :: String
-languageOptionMessage = "--lang-ok は append と diary にだけつける（言い方の検査を、その一回だけ越える印）。何もしていません。"
+languageOptionMessage = "--lang-ok は append、diary、close にだけつける（言い方の検査を、その一回だけ越える印）。何もしていません。"
 
 planFuutou :: [String] -> Either LanguageOptionError FuutouPlan
 planFuutou original
-  | languageOK && command `notElem` [Just "append", Just "diary"] = Left LanguageOptionError
+  | languageOK && command `notElem` [Just "append", Just "diary", Just "close"] = Left LanguageOptionError
   | command == Just "prune" = Right (Python Prune original)
   | command == Just "koyori" = Right (Python Koyori (filter (`notElem` ["koyori", "--force"]) original))
   | otherwise = Right (Native arguments check)
   where
     languageOK = "--lang-ok" `elem` original
-    arguments = filter (/= "--lang-ok") original
-    positional = filter (/= "--force") arguments
+    -- close reads --lang-ok itself (CLI), so only close keeps it.
+    arguments = if command == Just "close" then original else filter (/= "--lang-ok") original
+    positional = filter (`notElem` ["--force", "--lang-ok"]) original
     command = case positional of name:_ -> Just name; [] -> Nothing
     check | languageOK = Nothing
           | otherwise = case positional of
@@ -74,15 +77,25 @@ runFuutou config plan native = case plan of
   where
     tools = codeRoot config </> ".tools"
     checkLanguage request = do
-      python <- pythonProgram
-      result <- try (readCreateProcessWithExitCode
-        (proc python (["-B", tools </> "_kotoba.py"] ++ languageArguments (dataRoot config) request)) "")
+      result <- runLanguageCheck tools (languageArguments (dataRoot config) request)
       case result of
-        Left (err :: IOException) -> unavailable ("could not start " ++ python ++ ": " ++ ioeGetErrorString err)
-        Right (status, receipt, messages) -> case (status, eitherDecodeStrict' (TE.encodeUtf8 (T.pack receipt))) of
-          (ExitSuccess, Right (CheckReceipt False)) -> hPutStr stderr messages
-          (ExitFailure 1, Right (CheckReceipt True)) -> hPutStr stderr messages >> exitFailure
-          _ -> unavailable (case status of ExitSuccess -> "missing or invalid check receipt"; ExitFailure code -> "exit " ++ show code)
-    unavailable reason = do
-      hPutStrLn stderr ("RuntimeError: language check did not complete: " ++ tools </> "_kotoba.py" ++ ": " ++ reason)
-      exitFailure
+        Right False -> pure ()
+        Right True -> exitFailure
+        Left reason -> hPutStrLn stderr reason >> exitFailure
+
+-- | Run _kotoba.py once with the given arguments (after "--check"). Its human
+-- messages go to stderr either way. Right True: it asks to stop. Right False:
+-- it does not. Left: it did not complete (the caller must stop, never pass).
+runLanguageCheck :: FilePath -> [String] -> IO (Either String Bool)
+runLanguageCheck tools arguments = do
+  python <- pythonProgram
+  result <- try (readCreateProcessWithExitCode
+    (proc python (["-B", tools </> "_kotoba.py"] ++ arguments)) "")
+  case result of
+    Left (err :: IOException) -> pure (Left (unavailable ("could not start " ++ python ++ ": " ++ ioeGetErrorString err)))
+    Right (status, receipt, messages) -> case (status, eitherDecodeStrict' (TE.encodeUtf8 (T.pack receipt))) of
+      (ExitSuccess, Right (CheckReceipt False)) -> hPutStr stderr messages >> pure (Right False)
+      (ExitFailure 1, Right (CheckReceipt True)) -> hPutStr stderr messages >> pure (Right True)
+      _ -> pure (Left (unavailable (case status of ExitSuccess -> "missing or invalid check receipt"; ExitFailure code -> "exit " ++ show code)))
+  where
+    unavailable reason = "RuntimeError: language check did not complete: " ++ tools </> "_kotoba.py" ++ ": " ++ reason

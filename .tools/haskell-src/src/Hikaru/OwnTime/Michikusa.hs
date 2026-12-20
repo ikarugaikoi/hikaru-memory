@@ -1,7 +1,7 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE OverloadedStrings #-}
--- | みちくさの一行（設計稿の第四ブロックと「哪些写成类型」第 8・9 条）。
+-- | Fields and provenance of an activity entry.
 --
 -- 一行が指し返せるのは五つ：いつ、実際に開いた・したこと、見たこと、そのときなぜ
 -- 留まった・離れたか、何を残したか。
@@ -17,10 +17,9 @@
 --   * 位置を作る。戻れないときは 'Unlocated' と書く。写した文と自分の言い換えも分ける。
 --   * あとから理由をつける。そのとき理由がなければ 'Unknown'。
 --
--- 原文の事実・作者の見方・自分の推測を分けるやり方は、dsh-bili-humanism の
--- 「証拠手帳」から借りた（ユーザーが 2026-10-22 に決めた）。
+-- Keep source facts, the author’s interpretation and model inferences separate.
 --
--- 五つの本文のほかに、小さな決まった札がつく（2026-10-23、Codex の指摘で決めた）：実際に
+-- 五つの本文のほかに、小さな決まった札がつく：実際に
 -- 起きた時刻（換算の長さは「どれだけ」であって「いつ」の代わりにならない）、そのときの
 -- 居場所（そのときの一筆から写す。あとで一筆が消えても残る）、材料の ID（F・S と同じ
 -- ID）、属する活動のひと続き、対応する実際の一歩。第五ブロックが時間・場所・材料・進み具合で
@@ -79,7 +78,7 @@ data Visit
   = NotReached Why [Thought]     -- ^ 開けなかった。自分の考えだけ書ける
   | Reached Depth [Seen]         -- ^ 開いた。空でもよい（「新しく見たものはない」）
   | Worked Int [Text] [Seen]     -- ^ 書いた・作った：第何稿か、目に見える改め（読み直して変えなかったなら空）、
-                                 --   書くあいだに見たこと（調べたなら位置つきの原文や作者の見方、自分の考え）（2026-10-28）
+                                 --   書くあいだに見たこと（調べたなら位置つきの原文や作者の見方、自分の考え）
   deriving (Eq, Show)
 
 -- | 起点がどこから来たか。「ユーザーに関わる」かは起点で見分ける（中身が似ているかでは見分けない）。
@@ -87,7 +86,7 @@ data Origin
   = UserInbox FilePath   -- ^ inboxに置いてあったもの
   | ChatSuggestion      -- ^ 話の中の「時間があったら見て」
   | LightReflection     -- ^ 話題がみちくさに触れたことから
-  | BecauseOfUser       -- ^ ユーザーの学校のものだから、などの理由で手に取った
+  | BecauseOfUser       -- ^ Material relevant to a user request
   | MyOwn               -- ^ わたしが自分で
   | Chance              -- ^ 節気、天気、青空文庫からたまたま
   | UnknownOrigin       -- ^ 分からない（無関係には入れない）
@@ -173,7 +172,7 @@ originOf t
 
 
 
--- | 足跡の五つの欄を、起きたわたしの書き置き（landing.json の footprints）から型に読み、しまうための形に書く（2026-10-28）。
+-- | 足跡の五つの欄を、実行中のモデルの書き置き（landing.json の footprints）から型に読み、しまうための形に書く。
 --
 -- 読むときに、'Hikaru.OwnTime.Michikusa' の型が止めていることを、そのまま守る：
 --
@@ -184,10 +183,9 @@ originOf t
 --   * 理由がなければ 'Unknown'。あとから補わない。
 --   * 位置がなければ 'Unlocated'。作らない。
 --
--- 開いた深さ（glanced／read_body／finished）は、設計稿では道具の記録だけで埋めることになっているが、いまの起こし方
--- （claude -p の json 出力）では道具の記録が取れないので、起きたわたしが書いたものをそのまま使う（自己申告）。
+-- Reading depth is self-reported when the CLI omits tool events.
 --
--- 札（時刻、居場所、材料、ひと続き、一歩）は、時守が持っているものから付ける。起きたわたしには書かせない。
+-- 札（時刻、居場所、材料、ひと続き、一歩）は、時守が持っているものから付ける。実行中のモデルには書かせない。
 -- | 時守が付ける札。材料ごとの出どころと読んだ分は、書き置きの materials から。
 data Tags = Tags
   { tgAt      :: UTCTime                 -- ^ コマが起きた時刻

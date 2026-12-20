@@ -2,6 +2,8 @@
 
 **中文** · [English](en/tools.md) · [日本語](ja/tools.md) · [首页](../README.md)
 
+[来源检索、再访统计、时间提示与设备配置](update.md) · [七个设备案例](devices.md)
+
 统一入口：`python3 scripts/hikaru TOOL ...`。该入口把日志、工作目录、索引 socket、位置状态和后台活动状态指向本安装。代码中的日文名称保留，下面按功能解释。
 
 ## 日常记忆工具

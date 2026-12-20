@@ -2,6 +2,12 @@
 
 [中文](../validation.md) · **English** · [日本語](../ja/validation.md) · [Home](../../README.en.md)
 
+## 2026-12-20 · Local review
+
+Built from a temporary path containing spaces on macOS with Python 3.12.12 and a preinstalled GHC 9.10.3 package database. All 24 integration checks, 17 voice cases and 23 additional checks passed. OwnTime also passed one two-day synthetic pair, one damaged-input round and three concurrency rounds, including a long absence. Tests used synthetic inputs, fake adapters and no network. Physical sensors, external voice services, model generation, full embedding retrieval and dependency installation on a fresh machine remain untested.
+
+## 2026-10-31 · Earlier validation
+
 October 31, 2026. macOS arm64, GHC 9.10.3, Python 3.12.12.
 
 ## Executed checks

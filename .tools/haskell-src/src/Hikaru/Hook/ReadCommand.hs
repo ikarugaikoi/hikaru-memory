@@ -99,6 +99,8 @@ patternParser name previous = case name of
       pathThen (void (string ".tools/mezame.py" <|> string ".tools/wake.py"))
       void (optional quote)) <|> nativeTool previous "mezame"
     after (\c -> isSpace c || c `elem` ['\'', '"', ')'])
+    notFollowedBy (spaces1 *> some (satisfy (\c -> c >= '0' && c <= '9'))
+                   *> (atEnd <|> void (satisfy (\c -> isSpace c || c `elem` [';', '&', '|', ')']))))
   Seal -> do
     try (python previous $ do
       void (optional quote)

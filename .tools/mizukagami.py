@@ -423,7 +423,7 @@ def _field_head(line):
 
 
 def _valid_id(rid):
-    """核の validId：2026-10-04a の形。"""
+    """核の validId：2000-01-02a の形。"""
     return (len(rid) == 11 and rid[:4].isdecimal() and rid[4] == "-" and rid[5:7].isdecimal() and rid[7] == "-"
             and rid[8:10].isdecimal() and "a" <= rid[10] <= "z")
 

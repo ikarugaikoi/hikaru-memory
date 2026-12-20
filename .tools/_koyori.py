@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Rebuildable catalog of records, judgments, entities and alias occurrence timelines."""
+
+
 import argparse
+import functools
 import json
 import math
 import os
@@ -14,7 +16,7 @@ from collections.abc import Iterator
 from datetime import date, datetime
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # ひかるの中に __pycache__ を作らない
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _hk  # noqa: E402
 import _embed  # noqa: E402
@@ -31,40 +33,38 @@ READS = DIR / "reads.json.b64"
 LINKS = DIR / "links.json.b64"
 STROBE = ROOT / ".ストロボメモリー.md.b64"
 YUUGAO = ROOT / ".夕顔.md.b64"
-YONOTSUNE = DIR / "yonotsune.json.b64"   # 夕顔の別名の、一般の頻度（_yonotsune.py が作る）
+YONOTSUNE = DIR / "yonotsune.json.b64"
 MICHIKUSA = ROOT / ".みちくさ"
-FUUTOU = Path(__file__).resolve().parent / "bin" / "fuutou"   # 核の封筒（hikaru-core へのリンク）
+FUUTOU = Path(__file__).resolve().parent / "bin" / "fuutou"
 
 VERSION = 4
-CODE_STAMP = _embed.hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:12]   # このファイルの版。変われば作り直す
+CODE_STAMP = _embed.hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:12]
 IMPORTANCE_SCALE = "imp-v2"
 IMPORTANCE = {"ねゆき": 1.0, "いけび": 1.0, "訂正候補": 0.8, "言い淀み候補": 0.7, "うれしい候補": 0.7}
-USER_MARKS = ("訂正候補", "言い淀み候補", "うれしい候補")   # ユーザーの発話についたものだけ数える
-READS_KEEP = 20          # 一つの断片について覚えておく、読まれた時刻の数
-QUOTE_MIN = 8            # 字面だけでつなぐ、引いている言葉の長さの下限
-SPREAD_MAX = 0.35      # 夕顔の別名のうち、ユーザーと話した日の 35% より多くの日に出てくるもの（「今天」など）は、物の名として使わない
-RARE_MAX = 6           # 記録の中にこれより多く出てくる別名だけ、散らばり方を見る（少ないものは、そもそも特定のことを指していることが多い）
-COMMON_MIN = 4.0       # 一般の頻度（Zipf）がこれ以上なら、ふつうの人もよく言う言葉（_yonotsune.py）
-CLUMP_MIN = 0.25       # 記録の中で日ごとに固まって出てくる度合いが、これより低ければ「散らばっている」
-CLUMP_SAMPLE = 3000    # 固まり方の物差しにする、記録の中のでたらめな二〜四字の数（決まった種で選ぶ）
-OWN_INDEX_KINDS = ("judgment", "footprint", "strobe")   # 意味の索引に、こよりが自分で入れる種類（掃除で落とさない。_embed.live_shas）
+HUMAN_MARKS = ("訂正候補", "言い淀み候補", "うれしい候補")
+READS_KEEP = 20
+QUOTE_MIN = 8
+SPREAD_MAX = 0.35
+RARE_MAX = 6
+COMMON_MIN = 4.0
+CLUMP_MIN = 0.25
+CLUMP_SAMPLE = 3000
+OWN_INDEX_KINDS = ("judgment", "footprint", "strobe")
 
-RDY_DAY = date(2026, 9, 28)   # 逐語録は最初の夜のもの
-# 原文の見出し。新しい形（HH:MM:SS・a3f）も古い形（HH:MM）も
+RDY_DAY = date.fromisoformat(os.environ["HIKARU_IMPORT_DAY"]) if os.environ.get("HIKARU_IMPORT_DAY") else None
+
 SID = r"[0-9a-f]{3,}(?:-[0-9a-f]+)*-?"  # Prefixes may extend past a UUID's first hyphen.
 HEAD = re.compile(r"^\*\*(ふ|Claude)：\*\*\s*（(\d{1,2}):(\d{2})(?::(\d{2}))?(?:・(" + SID + r"))?）")
 STROBE_DAY = re.compile(r"^## (\d{4})年(\d{1,2})月(\d{1,2})日")
 KEEP = re.compile(r"[（(](ねゆき|いけび)[）)]\s*$")
 QUOTE = re.compile(r"「([^「」]{2,})」")
-HITOTOKI_TAG = re.compile(r"〔(" + SID + r") (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})〕")   # 「## ひととき …」の見出しの終わり
+HITOTOKI_TAG = re.compile(r"〔(" + SID + r") (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})〕")
 SECTION_TIME = re.compile(r"^(\d{1,2}):(\d{2}):(\d{2})(?:〜(\d{1,2}):(\d{2}):(\d{2}))?")
 KOMA = re.compile(r"^## (\d{1,2}):(\d{2})（第 (\d+) コマ）")
 
 
-# ---------- 元の記録 ----------
-
 def sources():
-    """目録のもとになるファイル。原文と逐語録（omoide が既定で探すもの）、しるしの生データ、ストロボメモリー。"""
+
     out = [p for d in (_hk.TM, omoide.RDY) for p in d.rglob("*.b64") if not p.name.endswith(".mark.json.b64")]
     out += list(_hk.AN.glob("*.mark.json.b64")) + list(_hk.AN.glob("*.read.md.b64"))
     out += list(MICHIKUSA.glob("*.md.b64"))
@@ -73,7 +73,7 @@ def sources():
 
 
 def signature():
-    """元の記録の大きさと更新時刻。変われば作り直す。"""
+
     sig = []
     for p in sources():
         st = p.stat()
@@ -82,7 +82,7 @@ def signature():
 
 
 def read_mark_inputs(folder):
-    """しるしの生データから、(会話の短い名, 時刻) → ユーザーの発話についたしるしの種類、と、会話ごとのひとときの並び。"""
+
     marks, spans = {}, {}
     for p in sorted(folder.glob("*.mark.json.b64")):
         data = read_protected_json(p)
@@ -92,7 +92,7 @@ def read_mark_inputs(folder):
                 start, end = datetime.fromisoformat(h["start"]), datetime.fromisoformat(h["end"])
                 spans.setdefault(sid, []).append((start, end, h.get("id"), h.get("n_f", 0)))
                 for m in h.get("marks", []):
-                    if m.get("who") == "ふ" and m.get("kind") in USER_MARKS:
+                    if m.get("who") == "ふ" and m.get("kind") in HUMAN_MARKS:
                         marks.setdefault((sid, m.get("t")), set()).add(m["kind"])
             except (ValueError, KeyError, TypeError, AttributeError) as error:
                 error.add_note(f"{p}: rows[{index}].start/end/marks")
@@ -103,7 +103,7 @@ def read_mark_inputs(folder):
 
 
 def read_keep_inputs(path):
-    """ストロボメモリーの（ねゆき）（いけび）の項目。[(その日, しるし, 引いている言葉の列, 何行め)]。"""
+
     try:
         text = read_protected_text(path)
     except FileNotFoundError:
@@ -120,8 +120,6 @@ def read_keep_inputs(path):
     return out
 
 
-# ---------- 作る ----------
-
 def day_of(rel):
     m = omoide.DATE_IN_NAME.search(rel)
     if m:
@@ -132,11 +130,11 @@ def day_of(rel):
 
 
 class JudgmentsUnavailable(RuntimeError):
-    """A date could not be read completely; do not publish or prune from it."""
+    pass
 
 
 def load_judgments():
-    """Read every date completely, or fail without publishing a catalog."""
+
     days = sorted(m[1] for p in _hk.AN.glob("*.read.md.b64") if (m := omoide.DATE_IN_NAME.search(p.name)))
 
     def one(day):
@@ -164,11 +162,11 @@ def load_judgments():
 CA_UTT = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}))?(?:〜\d{1,2}:\d{2}(?::\d{2})?)?\s*(ふ|Claude)((?:「[^」]*」)*)［([^］]*)］")
 CA_ITEM = re.compile(r"([^〈・／|\s]+?)((?:〈[^〉]*〉)+)")
 CA_WORD = {"合っていた": "confirmed", "違った": "denied", "分からない": "unsure"}
-CA_PART = re.compile(r"\s*(〈[^〉]*〉|[^〈は。]+?)は(合っていた|違った|分からない)(?:（[^）]*）)?\s*")   # 一項まるごと。「違ったかもしれない」などは読まない
+CA_PART = re.compile(r"\s*(〈[^〉]*〉|[^〈は。]+?)は(合っていた|違った|分からない)(?:（[^）]*）)?\s*")
 
 
 def ca_section(section):
-    """節の見出しから、発話を一つずつ (時, 分, 秒か None, だれ, [(しるしの種類, [きっかけの語…])])。"""
+
     out = []
     for m in CA_UTT.finditer(section or ""):
         items = [(k.strip(), re.findall(r"〈([^〉]*)〉", t)) for k, t in CA_ITEM.findall(m[6])]
@@ -177,27 +175,27 @@ def ca_section(section):
 
 
 def ca_targets(section, shirushi):
-    """一つの判が、どのしるしに、どう判じたか。[(節の中の何番めの発話, しるしの種類, confirmed/denied/unsure)]。
-    指せないもの（節にしるしがいくつもあるのに一語で判じている、種類もきっかけも合わない、見出しを読み切れない、
-    決まった形でない言い方がある）は ([], 理由) で返し、何も変えない。"""
+
+
+
     utts = ca_section(section)
     marks = [(n, kind, trig) for n, (*_, items) in enumerate(utts) for kind, trig in items]
     s = (shirushi or "").strip()
     if not s or not marks:
         return [], None
     if len(re.findall(r"［[^］]*］", section or "")) != len(utts):
-        return [], "header_incomplete"   # 抜き書きの中の「」などで、読めなかった発話がある。しるしの数が分からない
+        return [], "header_incomplete"
     for m in CA_UTT.finditer(section or ""):
         if "候補" in CA_ITEM.sub("", m[6]):
-            return [], "header_incomplete"   # ［］の中に、きっかけの語のないしるしなど、読み切れなかったしるしが残っている
+            return [], "header_incomplete"
     head = re.fullmatch(r"(合っていた|違った|分からない)(?:（[^）]*）)?", s)
-    if head:   # 一語の判：節のしるしがちょうど一つのときだけ、それを指す
+    if head:
         if len(marks) == 1:
             n, kind, _ = marks[0]
             return [(n, kind, CA_WORD[head[1]])], None
         return [], "plain_verdict_many_marks"
     out, depth, cur, parts = [], 0, "", []
-    for ch in s:   # 括弧の外の「。」でだけ切る
+    for ch in s:
         depth += (ch == "（") - (ch == "）")
         if ch == "。" and depth <= 0:
             parts.append(cur)
@@ -224,14 +222,14 @@ def ca_targets(section, shirushi):
 
 
 def ca_verdicts(judgments, marks):
-    """しるしの生データ（(会話, 時刻) → 種類）に、判を当てる。返り値は、(会話, 時刻, 種類) → confirmed / denied / pending の表と、数えたもの。
-    ユーザーの発話の、ユーザーのしるし（USER_MARKS）だけを見る。判が食い違えば決めない（pending）。
-    読み直し（reread）がついていても、それが前の判を直したものとは限らないので、どちらも取らない。unsure は数を変えない。"""
+
+
+
     by_minute = {}
     for (sid, t), kinds in marks.items():
         dt = datetime.fromisoformat(t)
         by_minute.setdefault((sid, dt.replace(second=0)), []).append(t)
-    seen, report = {}, {"plain_verdict_many_marks": 0, "part_not_unique": 0, "unparsed": 0, "header_incomplete": 0, "no_utterance": 0, "not_fumi_mark": 0}
+    seen, report = {}, {"plain_verdict_many_marks": 0, "part_not_unique": 0, "unparsed": 0, "header_incomplete": 0, "no_utterance": 0, "not_human_mark": 0}
     for day, js in judgments:
         for j in js:
             tag = HITOTOKI_TAG.search(j.hitotoki or "")
@@ -244,8 +242,8 @@ def ca_verdicts(judgments, marks):
             utts = ca_section(j.section)
             for n, kind, verdict in targets:
                 hh, mm, ss, who, _ = utts[n]
-                if who != "ふ" or kind not in USER_MARKS:
-                    report["not_fumi_mark"] += 1
+                if who != "ふ" or kind not in HUMAN_MARKS:
+                    report["not_human_mark"] += 1
                     continue
                 at = _hk.entry_datetime(day, hh, mm, ss or 0)
                 if ss is not None:
@@ -268,8 +266,12 @@ def ca_verdicts(judgments, marks):
     return out, report
 
 
+TEGAKARI = "手がかりだけ"
+
+
 def load_things():
-    """夕顔の項目：名前 → {"section": どの節か, "aliases": 別名, "since": いちばん早い日付}。夕顔は封を開けて読むだけ。"""
+
+
     try:
         text = read_protected_text(YUUGAO)
     except FileNotFoundError:
@@ -280,36 +282,45 @@ def load_things():
             sec, cur = line[3:].strip(), None
         elif line.startswith("### "):
             cur = line[4:].strip()
-            out[cur] = {"section": sec, "aliases": [], "since": None}
+            out[cur] = {"section": sec, "aliases": [], "since": None, "tegakari": []}
         elif cur and line.startswith("- 別名:"):
-            out[cur]["aliases"] = [a for a in (re.sub(r"（.*?）", "", x).strip() for x in line.split(":", 1)[1].split(",")) if a]
+            raw = [(x, re.sub(r"（.*?）", "", x).strip()) for x in line.split(":", 1)[1].split(",")]
+            out[cur]["aliases"] = [a for _, a in raw if a]
+            out[cur]["tegakari"] = [a for x, a in raw if a and f"（{TEGAKARI}）" in x]
         elif cur and line.startswith("- 日付:"):
             ds = re.findall(r"\d{4}-\d{2}-\d{2}", line)
             out[cur]["since"] = min(ds) if ds else None
     return out
 
 
-SPEAKER_HEAD = re.compile(r"^\*\*(?:ふ|Claude)：\*\*[ \t]*(?:（\d{1,2}:\d{2}(?::\d{2})?(?:・" + SID + r")?）)?[ \t]*\n?")   # HEAD と同じ形の時刻だけ
+SPEAKER_HEAD = re.compile(r"^\*\*(?:ふ|Claude)：\*\*[ \t]*(?:（\d{1,2}:\d{2}(?::\d{2})?(?:・" + SID + r")?）)?[ \t]*\n?")
 
 
 def body_of(text):
-    """原文の断片から、だれ・時刻の見出しだけを外した中身。逐語録のように見出しと同じ行に話が続くときは、その話は残す。"""
+
     return SPEAKER_HEAD.sub("", text or "", count=1)
 
 
+@functools.lru_cache(maxsize=None)
 def alias_pattern(a):
-    """別名を探す形。英数字だけの別名は、語の切れ目で（「IO」が「audio」に当たらないように）。大文字小文字は見ない。"""
+
     if re.fullmatch(r"[A-Za-z0-9 .\-]+", a):
         return re.compile(r"(?<![A-Za-z0-9])" + re.escape(a) + r"(?![A-Za-z0-9])", re.I)
     return re.compile(re.escape(a), re.I)
 
 
+def outermost(spans):
+
+
+
+    return [x for x in spans
+            if not any(y[0] <= x[0] and x[1] <= y[1] and y[1] - y[0] > x[1] - x[0] for y in spans)]
+
+
 def clumping(talk, body, counts):
-    """別名ごとに、記録の中で日ごとにどれだけ固まって出てくるか。{別名: 度合い}（出てくる回数が RARE_MAX 以下なら入れない）。
-    考え方（Church & Gale 1995 が burstiness と呼んでいるもの）：一日を一つの文書として、ある言葉が全部で n 回出てくるなら、でたらめに散らばった
-    ときに出るはずの日数は N(1−e^(−n/N))（N は話した日の数）。同じくらいの回数の、記録の中のでたらめな二〜四字が実際に
-    出た日数と、この見込みとの比の中央値を「ふつう」として、別名の実際の日数がそれよりどれだけ少ないかを、対数で表す。
-    0 くらいなら、記録の中のふつうの文字列と同じように散らばっている。大きいほど、ある日にまとまって出てくる。"""
+
+
+
     days = sorted({e.day for _, e in talk})
     di = {d: i for i, d in enumerate(days)}
     n_days = len(days)
@@ -319,10 +330,10 @@ def clumping(talk, body, counts):
     text = "\n".join(body[k].lower() for k, _ in talk)
     day_at = []
     for k, e in talk:
-        day_at.extend([di[e.day]] * (len(body[k].lower()) + 1))   # 小文字にすると長さが変わる字がある（İ など）ので、小文字のほうで数える
+        day_at.extend([di[e.day]] * (len(body[k].lower()) + 1))
     rng = random.Random(1)
     sample = set()
-    for _ in range(CLUMP_SAMPLE * 4):   # 記録の中から、でたらめな場所と長さで二〜四字を拾う（改行や前後の空白を含むものは捨てる）
+    for _ in range(CLUMP_SAMPLE * 4):
         if len(sample) >= CLUMP_SAMPLE or len(text) < 5:
             break
         i = rng.randrange(len(text) - 4)
@@ -333,10 +344,10 @@ def clumping(talk, body, counts):
     for i in range(len(text)):
         for n in (2, 3, 4):
             s = text[i:i + n]
-            if i + n <= len(text) and s in where:   # 終わりで切れた短い切れ端を、別の長さとして数え直さない
+            if i + n <= len(text) and s in where:
                 where[s].append(day_at[i])
     ratios = {}
-    for s, ds in sorted(where.items()):   # 集合の並びは動かすたびに変わるので、並べてから使う
+    for s, ds in sorted(where.items()):
         if len(ds) >= 3:
             ratios.setdefault(int(math.log2(len(ds))), []).append(len(set(ds)) / expect(len(ds)))
     usual = {b: sorted(v)[len(v) // 2] for b, v in ratios.items() if len(v) >= 5}
@@ -345,27 +356,15 @@ def clumping(talk, body, counts):
     out = {}
     for a, (cf, ds) in counts.items():
         if cf > RARE_MAX and ds:
-            b = min(usual, key=lambda x: (abs(x - int(math.log2(cf))), x))   # 等しく近い区分が二つあれば、小さいほう
+            b = min(usual, key=lambda x: (abs(x - int(math.log2(cf))), x))
             out[a] = math.log(expect(cf) * usual[b] / len(ds))
     return out
 
 
 def annotate_things(entries, texts, things, general):
-    """原文の断片の一つ一つに、出てくる夕顔の項目をつける（時間線のもと）。返り値は目録に置く項目の表と、数え。
-    別名は、二字以上で、ひらがな二字以下でないもの。そのうえで、次の別名は外す（どれを、なぜ外したかも残す）。
-    ・ユーザーと話した日のうち、35%（SPREAD_MAX）より多くの日に出てくるもの（「今天」「ユーザー」など）。
-      わたしたちが毎日のように言う言葉で、出てきても特定の日を指さないので。
-    ・ふつうの人もよく言い（一般の頻度が COMMON_MIN 以上）、わたしたちの記録の中でも日ごとに固まらず散らばっていて
-      （固まりの度合いが CLUMP_MIN より低い）、RARE_MAX より多く出てくるもの（「我不知道」「それとも」など）。
-      一般の頻度が分からない別名（_yonotsune.py をまだ動かしていない、新しい別名）は、これでは外さない。
-      どちらか一方だけでは外さない：一般によく言う言葉でも、わたしたちのあいだで特定の日に固まって出てくるもの（「大小姐」）や、
-      一般にはあまり言わないのに、わたしたちが何日にもわたって言うもの（固有の短い言い方）は、残す。
-    ・二つ以上の項目に同じものがあるもの。だれのことか決まらないので。
-    ・ほかの項目の別名の終わりの部分になっているもの。たとえば、ある項目の「先輩」は、別の項目に「別の学校の先輩」があれば、
-      どちらの先輩のことか決まらないので外す。
-    閾値はどれも、2026-10-29 に、9/28〜10/27 の記録と、わたしが付けた別名の見分けと、過去の発話でのリプレイを見て決めた
-    （同じ記録の上で決めたので、実際より良く見えているはず）。くわしくは、デスクトップの
-    参考文献精读_2026-10-22/45_时间线触发词_成团与一般频率_2026-10-29.md。"""
+
+
+
     pats = {a: alias_pattern(a) for v in things.values() for a in v["aliases"]
             if len(a) >= 2 and not re.fullmatch(r"[\u3040-\u309f]{1,2}", a)}
     talk = [(k, e) for k, e in enumerate(entries) if e.kind == "utterance" and e.scene == "with_user" and e.day]
@@ -374,16 +373,19 @@ def annotate_things(entries, texts, things, general):
     counts = {a: [0, set()] for a in pats}
     hits = {}
     for k, e in talk:
+        spans = []
         for a, p in pats.items():
-            n = len(p.findall(body[k]))
-            if n:
-                counts[a][0] += n
+            ms = [(m.start(), m.end(), a) for m in p.finditer(body[k])]
+            if ms:
+                counts[a][0] += len(ms)
                 counts[a][1].add(e.day)
-                hits.setdefault(k, set()).add(a)
+                spans.extend(ms)
+        if spans:
+            hits[k] = {a for _, _, a in outermost(spans)}
     owner = {}
     for name, v in things.items():
         for a in v["aliases"]:
-            owner.setdefault(a.lower(), set()).add(name)   # 探すときと同じく、大文字小文字は見ない
+            owner.setdefault(a.lower(), set()).add(name)
     clump = clumping(talk, body, counts)
     why = {}
     for a in pats:
@@ -396,6 +398,10 @@ def annotate_things(entries, texts, things, general):
             why.setdefault(a, []).append("shared")
         if any(a.lower() != b and b.endswith(a.lower()) and ns - owner.get(a.lower(), set()) for b, ns in owner.items()):
             why.setdefault(a, []).append("tail_of_other")
+    for v in things.values():
+        for a in v.get("tegakari", ()):
+            if a in pats and "tegakari" not in why.get(a, ()):
+                why.setdefault(a, []).append("tegakari")
     drop = set(why)
     for k, als in hits.items():
         names = sorted({n for a in als - drop for n in owner.get(a.lower(), ())})
@@ -413,12 +419,12 @@ def annotate_things(entries, texts, things, general):
 
 
 def read_frequency_cache(path):
-    """夕顔の別名の一般の頻度（_yonotsune.py が置いた表）。読めなければ空。"""
+
     return _read_frequency_cache(path)
 
 
 def load_footprints():
-    """みちくさを、コマごとに。[(その日, コマの番号, 時, 分, 節の文)]。"""
+
     out = []
     for p in sorted(MICHIKUSA.glob("*.md.b64")):
         m = omoide.DATE_IN_NAME.search(p.name)
@@ -441,12 +447,12 @@ def load_footprints():
 
 
 def judgment_text(j):
-    """判の断片の中身：節の見出しと判の一行。意味の索引の鍵（sha）もこれから。"""
+
     return f"### {j.get('section') or ''}\n判：{j['judgment']}"
 
 
 def texts_for(entries):
-    """目録の行（判・足跡・ストロボの項目）の中身を、元の記録から作り直す。sha → 文。文はディスクに置かない。"""
+
     kinds = {e["kind"] for e in entries}
     out = {}
     if "judgment" in kinds:
@@ -484,7 +490,7 @@ def utterance_entries(docs, marks, spans) -> tuple[list[Entry], list[str]]:
         elif rel.startswith(omoide.RDY.name + "/"):
             e.scene = "with_user"
         if not sp and first.startswith("# "):
-            e.kind = "heading"   # 一日・一部の表題。記憶ではないので、届ける側は飛ばす
+            e.kind = "heading"
         entries.append(e)
         texts.append(text)
 
@@ -503,7 +509,7 @@ def manual_links(links):
 
 
 def link_keeps(entries: list[Entry], texts, hand, keeps) -> Iterator[KeepReport]:
-    # （ねゆき）（いけび）：引いている言葉の、もとの場面の断片（手でつないだもの、なければ 8 字以上の字面）
+
     by_day, by_sha = {}, {}
     for k, e in enumerate(entries):
         by_day.setdefault(e.day, []).append(k)
@@ -530,7 +536,7 @@ def link_keeps(entries: list[Entry], texts, hand, keeps) -> Iterator[KeepReport]
 
 def add_strobe(entries: list[Entry], rep: KeepReport, parts, name: str) -> None:
     strobe_lines, strobe_chunks = parts
-    # 原文に場面がない。ストロボメモリーの項目そのものを入れる
+
     # Match the whitespace normalization at chunk boundaries in omoide.chunks.
     line = strobe_lines[rep.line - 1].strip()
     ci = next((j for j, c in enumerate(strobe_chunks) if line in c), None)
@@ -541,7 +547,7 @@ def add_strobe(entries: list[Entry], rep: KeepReport, parts, name: str) -> None:
 
 
 def apply_verdicts(entries: list[Entry], judgments, marks) -> dict[str, int]:
-    # 判がしるしを違ったと言っていれば、そのしるしの分を外す（imp-v2）。合っていたは、そのまま残す（足さない）
+
     verdicts, ca_report = ca_verdicts(judgments, marks)
     for e in entries:
         if e.kind == "utterance" and e.sid and e.at:
@@ -555,7 +561,7 @@ def apply_verdicts(entries: list[Entry], judgments, marks) -> dict[str, int]:
 
 
 def add_judgments(entries, judgments, spans, annotations_name):
-    # 判：その節の時刻に入る、同じ会話の発話の大事さと理由を受け継ぐ
+
     by_sid = {}
     for e in entries:
         if e.kind == "utterance" and e.sid and e.at:
@@ -584,7 +590,7 @@ def add_judgments(entries, judgments, spans, annotations_name):
 
 
 def add_footprints(entries, footprints, folder_name):
-    # 足跡：みちくさの一コマ
+
     for day, koma, hh, mm, text in footprints:
         source = Footprint(f"{folder_name}/{day:%Y-%m-%d}.md.b64", koma)
         entries.append(Entry(source, _embed.sha(text), "footprint", "self_report", day=day.isoformat(),
@@ -592,7 +598,7 @@ def add_footprints(entries, footprints, folder_name):
 
 
 def build(sig=None):
-    """目録を一から作る。返り値は保存する形の dict。文は入れない。"""
+
     t0 = time.perf_counter()
     paths = MemoryPaths(ROOT, DIR, _hk.AN)
     strobe = paths.root / STROBE.name
@@ -613,7 +619,7 @@ def build(sig=None):
                 strobe_parts = text.splitlines(), omoide.chunks(text)
             add_strobe(entries, keep, strobe_parts, strobe.name)
         keeps.append(keep)
-    # 夕顔の項目ごとの時間線：原文の断片に、出てくる項目の名前をつける
+
     things, things_report = annotate_things(entries, texts, load_things(),
                                             read_frequency_cache(paths.index / "yonotsune.json.b64"))
     judgments = [(day, [JudgmentInput.from_json(j) for j in rows]) for day, rows in load_judgments()]
@@ -635,13 +641,13 @@ def _fresh(cat, sig):
 
 
 def load(rebuild=False):
-    """目録を返す。元の記録が変わっていれば作り直して保存する。作り直せなければ例外。"""
+
     sig = signature()
     cat = None if rebuild else read_rebuildable_json(CATALOG)
     if _fresh(cat, sig):
         return cat
     with _hk.lock(CATALOG):
-        cat = None if rebuild else read_rebuildable_json(CATALOG)   # 待っているあいだに、ほかの会話が作ったかもしれない
+        cat = None if rebuild else read_rebuildable_json(CATALOG)
         if _fresh(cat, sig):
             return cat
         cat = build(sig)
@@ -649,10 +655,8 @@ def load(rebuild=False):
     return cat
 
 
-# ---------- 読まれた記録（新しさには入れない） ----------
-
 def note_read(shas, when=None):
-    """断片が読まれた（届けられた）時刻を記す。とばりの中の会話からは呼ばないこと（呼ぶ側で止める）。"""
+
     when = (when or datetime.now(_hk.JST)).isoformat(timespec="seconds")
     with _hk.lock(READS):
         reads = last_read()
@@ -662,12 +666,10 @@ def note_read(shas, when=None):
 
 
 def last_read():
-    """sha → 読まれた時刻の列（古い順）。"""
+
     import _history
     return _history.read_history_reads(READS)
 
-
-# ---------- あらまし ----------
 
 def main():
     ap = argparse.ArgumentParser(description="こより（記憶の流れの目録）を作って、あらましを出す（文は出さない）")
@@ -694,7 +696,7 @@ def main():
         tail = "。原文に場面がないので、項目そのものを入れた" if k["as_strobe"] else ""
         print(f"  （{k['mark']}）{k['day']}（ストロボ {k['line']} 行め）：引いている言葉 {k['quotes']}、"
               f"手でつないだもの {k['hand']}、字面でつないだもの {k['exact']}{tail}")
-    # 判・足跡・ストロボの項目を、意味の索引にも入れておく（ここでだけ。届ける側は索引に足さない）
+
     idx = _embed.Index()
     missing = [e for e in es if e["kind"] in OWN_INDEX_KINDS and e["sha"] not in idx.rows]
     if missing:

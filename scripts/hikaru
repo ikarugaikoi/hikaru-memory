@@ -22,8 +22,36 @@ for key,value in {
  'HIKARU_MEGANE_PYTHON':sys.executable,'HIKARU_PYTHON':sys.executable,
 }.items():put(key,value)
 name=sys.argv[1];args=sys.argv[2:]
-core={'fuutou','mezame','ima','oshirase','ochibo','shirushi','choubo','koyomi'}
+devices = config.get('devices', {})
+active = devices.get('enabled') is True
+for key in ('HIKARU_CLAUDE_BIN', 'HIKARU_NEMONOGATARI', 'HIKARU_HOME_WIFI'):
+    env.pop(key, None)
+put('HIKARU_MEZAME_STATE', root/'.local/state/mezame')
+put('HIKARU_REGION_PREFIX', devices.get('region_prefix', 'region') if active else 'region')
+put('HIKARU_HOME_WIFI', devices.get('home_wifi', '') if active else '')
+put('HIKARU_NEMONOGATARI', '')
+for key, path in [('HIKARU_NEMONOGATARI', devices.get('story_root') if active else ''),
+                  ('HIKARU_CLAUDE_BIN', config.get('claude_executable'))]:
+    if path:
+        if not Path(path).is_absolute():
+            sys.exit('Use an absolute path for '+key)
+        put(key, path)
+if not active and name in {'doko_recv','omron_read','kehai','kesa','toko'}:
+    sys.exit('Devices disabled')
+if not active:
+    put('HIKARU_DOKO_FILE', root/'.local/state/disabled/doko.json')
+    if name == 'doko' and '--hook' not in args:
+        sys.exit('Devices disabled')
+if name in {'akari','mezamashi','nemonogatari'}:
+    args = [name, *args]
+    name = 'devices'
+if name == 'yuugao':
+    name = '_yuugao_find'
+
+core={'fuutou','mezame','tsugigami','ima','oshirase','ochibo','shirushi','choubo','koyomi'}
 python={'omoide','_embed','_koyori','_taguri','taguri_hook','_yonotsune','_ayame','_kotoba','_prune','_misekechi','doko','doko_recv','kehai','kohaku','kotozute','tomonari','_tomonari_koe','omron_read','mizukagami'}
+python.update({'_ayame_recall','_dedokoro','_jidou','_kotoba_watch','_note_read','_taguri_state',
+               '_yuugao_find','toko','kesa','devices'})
 if name in core: cmd=[str(root/'.tools/bin/hikaru-core'),name,*args]
 elif name=='owntime':cmd=[str(root/'.tools/bin/hikaru-owntime'),*args]
 elif name in python:cmd=[sys.executable,str(root/'.tools'/f'{name}.py'),*args]

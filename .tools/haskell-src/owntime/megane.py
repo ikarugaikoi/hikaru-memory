@@ -13,7 +13,7 @@ import urllib.request
 import zipfile
 from html.parser import HTMLParser
 
-RATE = 650  # 日本語の字／分（設計稿「数学修正」第 4 条）
+RATE = 650  # Japanese characters per minute
 
 
 ALLOWED = ("http", "https")
@@ -30,7 +30,7 @@ class OnlyWeb(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(url: str) -> tuple[bytes, str]:
-    # http・https だけ。file:// などで手もとのファイルを読めると、起きたわたしの読める範囲の外に出てしまう
+    # Only allow HTTP(S) URLs to prevent access to local files.
     # （2026-10-28、Codex の審査 A1）
     if urllib.parse.urlsplit(url).scheme.lower() not in ALLOWED:
         raise SystemExit("ValueError: URL must use http or https")

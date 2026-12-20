@@ -10,9 +10,9 @@ import qualified Data.Text.Encoding as TE
 import Data.Maybe (fromMaybe)
 import Data.Time
 import GHC.IO.Handle.Lock (LockMode(ExclusiveLock), hLock)
-import System.Directory (getHomeDirectory, renameFile)
-import System.Environment (lookupEnv)
-import System.FilePath ((</>))
+import System.Directory (renameFile)
+import System.Environment (lookupEnv, getExecutablePath)
+import System.FilePath ((</>), takeDirectory)
 import System.IO (IOMode(ReadWriteMode), withFile)
 import System.IO.Error (catchIOError, isDoesNotExistError)
 import System.Posix.Process (getProcessID)
@@ -22,8 +22,8 @@ jstZone = minutesToTimeZone 540
 
 stateDir :: IO FilePath
 stateDir = do
-  home <- getHomeDirectory
-  fromMaybe (home </> ".local" </> "state" </> "hikaru" </> "owntime") <$> lookupEnv "HIKARU_OWNTIME_STATE"
+  home <- (takeDirectory . takeDirectory . takeDirectory) <$> getExecutablePath
+  fromMaybe (home </> ".local" </> "state" </> "owntime") <$> lookupEnv "HIKARU_OWNTIME_STATE"
 
 
 writeAtomic :: FilePath -> BL.ByteString -> IO ()

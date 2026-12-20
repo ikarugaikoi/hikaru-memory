@@ -44,7 +44,7 @@ data Utterance = Utterance
 data ToolCall = ToolCall (Maybe Text) (Maybe Text) deriving (Eq, Show)
 data ToolResult = ToolResult (Maybe Text) Bool deriving (Eq, Show)
 data Line = Said Speaker Turn | Ran (NonEmpty ToolCall) | Got (NonEmpty ToolResult)
-          | Compacted | Other deriving Show
+          | Compacted | Scheduled | Other deriving Show
 
 turnStamp :: Turn -> Text
 turnStamp (Turn stamp _ _) = stamp
@@ -92,6 +92,11 @@ human :: Value -> Bool
 human (Object origin) = KM.lookup "kind" origin == Just (String "human")
 human _ = False
 
+scheduledTrigger :: Value -> Bool
+scheduledTrigger (Object origin) = KM.lookup "kind" origin == Just (String "task-notification")
+  && KM.lookup "subkind" origin == Just (String "scheduled-trigger")
+scheduledTrigger _ = False
+
 messageContent :: Object -> Parser Value
 messageContent object = do
   message <- object .:! "message" .!= mempty
@@ -120,6 +125,7 @@ userBody raw object time = do
       compact <- flag object "isCompactSummary"
       origin <- object .:? "origin" .!= Null
       if compact then pure Compacted
+      else if scheduledTrigger origin then pure Scheduled
       else if meta || not (human origin) then pure (toolResults (ignoredContent object))
       else do
         content <- messageContent object

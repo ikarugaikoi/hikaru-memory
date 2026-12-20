@@ -38,4 +38,5 @@ advanceNow previous@(NowSummary first latest) line = case line of
   Said HumanSpeaker turn -> NowSummary
     (case first of Nothing -> Just (speechIsTask (turnSpeech turn)); Just _ -> first)
     (max latest (Just (turnStamp turn)))
+  Scheduled -> NowSummary (case first of Nothing -> Just True; Just _ -> first) latest
   _ -> previous

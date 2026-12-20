@@ -42,6 +42,7 @@ data EditEnv = EditEnv
   , editAppendCheck :: FilePath -> Plain -> IO (Maybe Text)
   , editOutput :: Text -> IO ()
   , editAfterCommit :: String -> CommitCommand -> Committed -> IO ()
+  , editLanguage :: String -> Plain -> Plain -> IO (Maybe Text)
   }
 
 run :: EditEnv -> [Action Void] -> IO ()
@@ -73,6 +74,14 @@ openRecord env name target force = do
     ,"前に open して close していないものです。close が「ほかから書き換えられています」で止まった続きなら、\n"
     ,"`.tools/bin/fuutou reopen ",pathText name,"`（直したところを残したまま、いまの封を取り直す）。\n"
     ,"中を見て、その直しがもう封に入っているか、もう要らないと分かってから、--force で上書き（または clean）。"]
+  mine <- work env name Mine
+  hasMine <- pathExists (workFilePath mine)
+  copies <- mineCopies (editWork env) name
+  let kept = [mine | hasMine] ++ map snd copies
+  when (not (null kept) && not exists && not force) $ stopText $ T.concat
+    ["前の reopen で残した版があります（草稿のほうはもうありません）: ",T.intercalate "、" (map (pathText . workFilePath) kept),"\n"
+    ,"まだ封に入れていない直しかもしれないので、止めました。中を見て、要る直しは別の所へ控えるか、\n"
+    ,"もう要らないと分かってから、--force で開く（残した版は消えます）。"]
   text <- held env name target $ do
     current <- editReadRecord env target
     savedHash <- work env name FingerprintFile
@@ -83,8 +92,7 @@ openRecord env name target force = do
   run env [WriteWork plain text]
   base <- work env name Base
   run env [WriteWork base text]
-  mine <- work env name Mine
-  run env [RemoveWork mine, Say (pathText (workFilePath plain))]
+  run env (map RemoveWork (mine : map snd copies) ++ [Say (pathText (workFilePath plain))])
 
 reopenRecord :: EditEnv -> String -> FilePath -> IO ()
 reopenRecord env name target = do
@@ -97,22 +105,47 @@ reopenRecord env name target = do
   own <- readWork plain
   hasBase <- pathExists (workFilePath base)
   reference <- if hasBase then Just <$> readWork base else pure Nothing
+  -- What an earlier reopen kept is not merged yet; it is never replaced or removed here.
+  hasMine <- pathExists (workFilePath mine)
+  copies <- mineCopies (editWork env) name
+  copy <- work env name (MineCopy (1 + maximum (1 : map fst copies)))
+  let earlier = [mine | hasMine] ++ map snd copies
+      keep = reopenKeep (not (null earlier)) reference own
+      kept = case keep of
+        KeepAsMine -> Just mine
+        KeepNothing -> Nothing
+        KeepAsCopy -> Just copy
   (latest,fingerprint) <- held env name target $ (,) <$> editReadRecord env target <*> sha1Of target
-  run env (reopenActions mine plain base sha own latest fingerprint)
+  run env (reopenActions kept plain base sha own latest fingerprint)
   say env (pathText (workFilePath plain))
-  say env ("いまの封を取り直して、同じ場所に出しました。あなたが直した版は " <>
-    pathText (takeFileName (workFilePath mine)) <> " に残してあります（close で消えます）。")
-  let asLines = splitLF . pyStringFromText . plainText
+  let fileName = pathText . takeFileName . workFilePath
+      listed = T.intercalate "、" (map fileName earlier)
+      asLines = splitLF . pyStringFromText . plainText
       diff = drop 2 (unifiedDiff (defaultUnifiedOptions {contextLines=0,lineTerm=""})
         (asLines (maybe latest id reference)) (asLines own))
-  if null diff then say env "あなたが直したところはありません（開いたときのまま）。このまま close してかまいません。"
-  else do
-    unless hasBase $ say env "（開いたときの版が残っていないので、いまの封との違いを出しています。ほかの会話の直しも、逆向きに混ざっています）"
-    say env "あなたが直したところ（- が元、+ が直したあと。@@ は元の行の番号）。これを、取り直した版に入れ直してから close："
-    rendered <- traverse (fromPython . pyStringToText) (take 120 diff)
-    run env [Say ("  " <> if T.length line <= 240 then line else T.take 240 line <> "…") | line <- rendered]
-    when (length diff > 120) $ say env ("  …（あと " <> T.pack (show (length diff-120)) <>
-      " 行。全部は " <> pathText (workFilePath mine) <> " に）")
+      showDiff file = do
+        unless hasBase $ say env "（開いたときの版が残っていないので、いまの封との違いを出しています。ほかの会話の直しも、逆向きに混ざっています）"
+        say env "あなたが直したところ（- が元、+ が直したあと。@@ は元の行の番号）。これを、取り直した版に入れ直してから close："
+        rendered <- traverse (fromPython . pyStringToText) (take 120 diff)
+        run env [Say ("  " <> if T.length line <= 240 then line else T.take 240 line <> "…") | line <- rendered]
+        when (length diff > 120) $ say env ("  …（あと " <> T.pack (show (length diff-120)) <>
+          " 行。全部は " <> pathText (workFilePath file) <> " に）")
+  case keep of
+    KeepAsMine -> do
+      say env ("いまの封を取り直して、同じ場所に出しました。あなたが直した版は " <>
+        fileName mine <> " に残してあります（close で消えます）。")
+      if null diff then say env "あなたが直したところはありません（開いたときのまま）。このまま close してかまいません。"
+      else showDiff mine
+    KeepNothing -> do
+      say env "いまの封を取り直して、同じ場所に出しました。前の reopen のあと、直したところはありません。"
+      say env ("前の reopen で残した版は、そのまま残してあります（まだ入れ直していません。close で消えます）: " <> listed)
+      say env "そこにある直しを、取り直した版に入れ直してから close。"
+    KeepAsCopy -> do
+      say env ("いまの封を取り直して、同じ場所に出しました。直しかけていた版は " <>
+        fileName copy <> " に残してあります（close で消えます）。")
+      unless (null diff) (showDiff copy)
+      say env ("前の reopen で残した版も、そのまま残してあります（close で消えます）: " <> listed)
+      say env "そこにある直しで、まだ入れ直していないところも、取り直した版に入れ直してから close。"
 
 closeRecord :: EditEnv -> String -> FilePath -> Bool -> IO ()
 closeRecord = closeRecordWithNotice (\_ _ -> [])
@@ -145,6 +178,7 @@ closeRecordWithNotice notice env name target force = do
         pure ()
       review <- editReview env name old new >>= either stopText pure
       permit <- approve new review
+      editLanguage env name old new >>= mapM_ stopText
       present <- pathExists target
       plan <- either stopText pure (closeWrite matched permit target)
       run env [Backup target | present]
@@ -153,7 +187,8 @@ closeRecordWithNotice notice env name target force = do
   -- Resolve both paths before the first removal, retaining partial-failure order.
   base <- work env name Base
   mine <- work env name Mine
-  run env (cleanupActions [plain,savedHash,base,mine])
+  copies <- mineCopies (editWork env) name
+  run env (cleanupActions ([plain,savedHash,base,mine] ++ map snd copies))
   say env (if changed then "封をし直しました: " <> pathText (takeFileName target) <> "（平文は消しました）"
     else "変更なし。平文は消しました。")
   unless (null warnings) $ say env

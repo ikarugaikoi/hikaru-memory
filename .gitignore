@@ -33,3 +33,10 @@ __pycache__/
 .DS_Store
 .env
 .venv/
+
+*.b64
+.tools/kizuki/
+.tools/yuugao-yomikata/
+*.sqlite3*
+*.npz
+*.npy

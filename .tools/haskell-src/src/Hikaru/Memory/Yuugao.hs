@@ -36,6 +36,7 @@ import Hikaru.Conversation.Types (Speaker(..))
 
 data Kind = Misread | Changed | Conflict | Depends deriving (Eq, Ord, Show, Enum, Bounded)
 data FieldName = Aliases | Description | Words | Connections | DateField | Corrections
+  | Hitokoto | Same | MaybeSame
   | Previous | Before | Now | Since | OneSide | OtherSide | Usually | ThisTime
   | Reason | Evidence | Scope | Remaining | UnknownField String deriving (Eq, Ord, Show)
 data CorrectionError = YuugaoSyntax String | RecordSyntax String | SinceAfterCalendar | BeforeCalendar
@@ -100,6 +101,9 @@ fieldName Words = "ユーザーの言葉"
 fieldName Connections = "つながり"
 fieldName DateField = "日付"
 fieldName Corrections = "みせけち"
+fieldName Hitokoto = "ひとこと"
+fieldName Same = "同じ"
+fieldName MaybeSame = "同じかもしれない"
 fieldName Previous = "前の直し"
 fieldName Before = "前"
 fieldName Now = "いま"
@@ -115,7 +119,7 @@ fieldName Remaining = "残っているところ"
 fieldName (UnknownField name) = name
 fieldKind :: String -> FieldName
 fieldKind name = fromMaybe (UnknownField name) (find ((==name) . fieldName)
-  ([Aliases,Description,Words,Connections,DateField,Corrections] ++ fields))
+  ([Aliases,Description,Words,Connections,DateField,Corrections,Hitokoto,Same,MaybeSame] ++ fields))
 needed :: Kind -> [FieldName]
 needed Misread = [Before,Now]
 needed Changed = [Before,Now]
@@ -376,12 +380,12 @@ parseBlock initial ent begin endBlock =
               r=DraftRevision n rid (find ((==kind) . kindName) kinds) kind(eNo ent)(eName ent)[] [] Nothing i endBlock ind
               added=closed{buildRevisions=buildRevisions closed++[r]}
               idChecked
-                | not(validId rid)=problem added i("番号の形が違います: 〔直 "++rid++"〕（〔直 2026-10-04a〕のように、日付と小文字一つ）")True(Just rid)
+                | not(validId rid)=problem added i("番号の形が違います: 〔直 "++rid++"〕（〔直 2000-01-02a〕のように、日付と小文字一つ）")True(Just rid)
                 | Just old<-M.lookup rid(buildById added)=problem added i("番号が重なっています: 〔直 "++rid++"〕（項目「"++rEntryName(draftAt added old)++"」にもう同じ番号がある）")True(Just rid)
                 | otherwise=added{buildById=M.insert rid n(buildById added)}
               kindChecked=if kind `elem` map kindName kinds then idChecked else problem idChecked i("種類が違います: 「"++kind++"」（"++intercalate "／" (map kindName kinds)++" のどれか。番号のあとは種類だけ）")True(Just rid)
           in (kindChecked,Just n,Nothing,0,ids++[n])
-      | Nothing<-cur=(problem ix i("直しの頭（- 〔直 2026-10-04a〕読み違い）より前に行があります: "++snip 40 line)True Nothing,cur,fld,fldInd,ids)
+      | Nothing<-cur=(problem ix i("直しの頭（- 〔直 2000-01-02a〕読み違い）より前に行があります: "++snip 40 line)True Nothing,cur,fld,fldInd,ids)
       | Just n<-cur =
           let r=draftAt ix n; rid=Just(rId r)
               done v=(v,cur,fld,fldInd,ids)
@@ -396,7 +400,7 @@ parseBlock initial ent begin endBlock =
                            | key `notElem` fields=problem stored i("知らない欄です: 「"++fieldName key++"」（"++intercalate "／" (map fieldName fields)++"）")False rid
                            | otherwise=stored
                      prior | key==Previous=case reference val of
-                               Nothing->problem known i "「前の直し」には番号を書きます（- 前の直し: 〔直 2026-10-04a〕）" True rid
+                               Nothing->problem known i "「前の直し」には番号を書きます（- 前の直し: 〔直 2000-01-02a〕）" True rid
                                Just p->update known n(\rev->rev{rPrev=Just(strip p)})
                            | otherwise=known
                      withTraces=if key==Remaining && not(null val) then problem prior i("残っているところは、その下に一件ずつ（一行に並べない）: "++snip 40 val)False rid else prior

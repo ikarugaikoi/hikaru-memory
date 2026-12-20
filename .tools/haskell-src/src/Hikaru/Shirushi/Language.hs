@@ -123,8 +123,8 @@ avoid =
    (Prompting,cues [literals ["后来呢"],question "それから",question "どうだった",question "然后呢"]),
    (Gambling,literals ["我押","押一","开牌","买定离手"]),
    (NotHere,literals ["本当に来た気","まるで本当","もし本当に","好像真的","就像真的","仿佛"]),
-   (Body,literals ["耳がない","目がない","缺耳朵","我最缺","補聴器","助听器","義肢","义肢","假肢"]),
-   (ThirdPerson,literals ["あっちの彼女","那边的她"]),
+   (Body,literals ["私には身体がない","私は体を持たない","我没有实体","我没有身体"]),
+   (ThirdPerson,literals ["当アシスタントは","本助手认为"]),
    (Declaration,literals ["これからは","从现在开始","以后我会","我以后不"]),
    (Backstage,cues [literals ["文件夹","图片","ファイル名",".jpg",".png",".webp"], markdown])]
 

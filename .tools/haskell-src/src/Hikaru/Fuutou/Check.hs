@@ -15,6 +15,7 @@ import Data.List (isPrefixOf)
 import qualified Hikaru.Shiori as Shiori
 import qualified Hikaru.Diary.Syntax as Diary
 import qualified Hikaru.Diary.Check as DiaryCheck
+import qualified Hikaru.Memory.Ami as Ami
 import qualified Hikaru.Memory.Fade as Fade
 import qualified Hikaru.Memory.Validation as V
 import Hikaru.Sealed (Plain(..))
@@ -44,18 +45,27 @@ review env "strobe" (Plain old) (Plain new) = do
       problems <- V.requireFade (Fade.check plan newDoc guards)
       pure (Right (ContentReview (problem "ストロボメモリーの検査で引っかかりました：\n"
         "\n止めました（平文は残してあります。--force は、ユーザーがこの上書きをはっきり認めたときだけ）。" problems) []))
-review env "yuugao" _ (Plain new) = do
+review env "yuugao" (Plain old) (Plain new) = do
   doc <- V.readYuugao (T.unpack new)
+  before <- V.readYuugao (T.unpack old)
   (stops,warnings) <- V.correctionCheck env doc
-  pure (Right (ContentReview (problem "夕顔の「みせけち」の形で引っかかりました：\n"
-    "\n止めました（平文は残してあります。挙がったところを直して、もう一度 close。--force は、ユーザーがこの上書きをはっきり認めたときだけ）。" stops) (map T.pack warnings)))
+  let (was, now) = (Ami.readAmi before, Ami.readAmi doc)
+  pure (Right (ContentReview (grouped
+    "\n止めました（平文は残してあります。挙がったところを直して、もう一度 close。--force は、ユーザーがこの上書きをはっきり認めたときだけ）。"
+    [ ("夕顔の「みせけち」の形で引っかかりました：\n", stops)
+    , ("夕顔のつながりで引っかかりました：\n", Ami.stops was now)
+    , ("夕顔の（とこは）の印で引っかかりました：\n", Ami.markStops was now) ]) (map T.pack warnings)))
 review _ _ _ _ = pure (Right (ContentReview Nothing []))
 
 problem :: Text -> Text -> [String] -> Maybe ContentProblem
-problem _ _ [] = Nothing
-problem heading ending problems =
-  let message = heading <> bullets problems
-  in Just (ContentProblem (message <> ending) [message <> "\n--force なので、そのまま封をします。"])
+problem heading ending rows = grouped ending [(heading, rows)]
+
+grouped :: Text -> [(Text,[String])] -> Maybe ContentProblem
+grouped ending groups = case [heading <> bullets rows | (heading, rows) <- groups, not (null rows)] of
+  [] -> Nothing
+  listed ->
+    let message = T.intercalate "\n" listed
+    in Just (ContentProblem (message <> ending) [message <> "\n--force なので、そのまま封をします。"])
 
 reviewAppend :: FilePath -> Plain -> IO (Maybe Text)
 reviewAppend source (Plain addition) = do
