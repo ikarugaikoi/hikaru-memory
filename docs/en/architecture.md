@@ -10,13 +10,13 @@ The host model interprets evidence, selects material, and generates responses. T
 
 ```mermaid
 flowchart TD
-    Log[Host JSONL logs] --> Parse[Parse user and assistant messages\nSeparate direct input from tool quotations]
+    Log[Host JSONL logs] --> Parse[Parse user and assistant messages<br/>Separate direct input from tool quotations]
     Parse --> Merge[Merge and deduplicate by session source]
-    Merge --> Exclusion[No-record phrase state machine\nExplicit exclusions]
-    Exclusion -->|archivable| Archive[Archive by HouseDay\n05:00 boundary]
+    Merge --> Exclusion[No-record phrase state machine<br/>Explicit exclusions]
+    Exclusion -->|archivable| Archive[Archive by HouseDay<br/>05:00 boundary]
     Exclusion -->|excluded or still-open interval| Omit[Omit from this archive]
     Archive --> Signals[shirushi mechanical cues]
-    Signals --> Judgment[Read adjacent turns\nRecord judgments and uncertainty]
+    Signals --> Judgment[Read adjacent turns<br/>Record judgments and uncertainty]
     Judgment --> Diary[Daily summary]
     Judgment --> Current[Entity entries and current understanding]
     Judgment --> Episodes[Experiences to retain]
@@ -56,31 +56,61 @@ These are synthetic structural examples. Field names are part of the record form
 ## How the three recall paths meet
 
 ```mermaid
-flowchart LR
-    Begin[Session starts] --> Wake[mezame]
-    Wake --> Context[Current context]
-    Need[Model needs more evidence] --> Query[omoide query and scope]
-    Query --> BM25[Lexical search]
-    Query --> Vector[Vector search]
-    BM25 --> RRF[RRF rank fusion]
-    Vector --> RRF
-    RRF --> Window[Transcript and adjacent passages\nDates, sources, revision notes]
-    Window --> Context
-    Prompt[Current user utterance] --> Alias[Match entity aliases]
-    Alias --> Gate[Exclude ambiguous or generic triggers\nFrequency and clumping]
-    Gate --> Recent[Exclude recently discussed entities\nLocate previous session]
-    Recent --> Small[At most one short excerpt\nSpeaker, date, matched alias]
-    Small --> Switch{Delivery switch}
-    Switch -->|off| Shadow[Observe only]
-    Switch -->|on| Context
-    Context --> Model[Model checks and decides whether to use]
-    Model -->|still needs evidence| Query
-    Model --> Reply[Current response]
+flowchart TD
+    Start["Session starts"] --> Wake["mezame<br/>Recent records and tasks"]
+    Need["Explicit query"] --> Search["omoide<br/>Lexical or hybrid search"]
+    Need --> Key["yuugao<br/>find / quote → show → turn"]
+    Prompt["New message"] --> Hook["taguri_hook<br/>Check catalog and exclusions"]
+    Hook --> Alias["Alias timeline"]
+    Hook --> Entries["Entries and reflections"]
+    Alias --> Gate["Apply each delivery policy"]
+    Entries --> Gate
+    Wake --> Context["Model context for this turn"]
+    Search --> Context
+    Key --> Context
+    Gate --> Context
+    Context --> Reply["Check the source and decide what to use"]
 ```
+
+### Reading the original exchange
+
+`yuugao find` uses a vector index to return up to four related entries. `yuugao quote` finds literal matches in visible utterances without a vector index. Restrict the speaker with `--side user` or `--side assistant`.
+
+| Key returned | How `yuugao show` resolves it |
+| --- | --- |
+| `version:number` | Check the index version and inputs, then resolve usable citations by entry title. An entry can lack a verifiable source. |
+| `snapshot:Unumber` | Check the source snapshot and locate the utterance within the allowed range. |
+
+Pass several keys together to share a default budget of 1,600 characters. The result shows nearby turns with applicable revisions alongside the original words. Use the first or last key with `yuugao turn KEY mae` or `yuugao turn KEY ato` to read earlier or later turns. Search again if a key expires. `_dedokoro` resolves citations and `_kaiwa` assembles the conversation window.
+
+### Automatic delivery and revisits
+
+The timeline filters ambiguous and overly common aliases and recently discussed entities. It supplies at most one passage from a previous session. Under `.tools/index/`, `koyori/deliver.on` controls timeline delivery and `yuugao-geom/deliver.on` controls entry suggestions. Set reflection suggestions separately with `_ayame_recall mode` and `off`, `observe` or `deliver`.
 
 Lexical or semantic similarity does not establish incremental usefulness. The previous occurrence of a word does not guarantee the same referent. The model can check the entity, time, and context before using a passage.
 
 Clumping treats days as documents, relates string frequency to days covered, and calibrates against the corpus distribution. Low-frequency aliases and aliases with unknown general-language frequency are not excluded by this filter. The score only controls automatic triggers; thresholds explored in one deployment need not be optimal for another person's corpus.
+
+`_note_read --summary` counts timeline deliveries, similarity candidates and `omoide` results separately. Some candidates are only observed. Within a channel, `revisited` counts distinct positions seen at least twice. Each channel keeps up to 20 recent events per position. Counting is off by default. See [local storage and switches](update.md).
+
+## Time and devices on each turn
+
+```mermaid
+flowchart TD
+    Turn["UserPromptSubmit"] --> Clock["doko --hook<br/>Now and verified prior turn"]
+    Phone["Phone Wi-Fi and optional geofence"] --> Place["doko_recv"]
+    Bed["Bedside data by minute"] --> Estimate["toko --update"]
+    Place -.-> Optional["Enabled, usable hints"]
+    Estimate -.-> Optional
+    Optional -.-> Clock
+    Clock --> Context["Current conversation"]
+    Memo["Daily note from alarm service"] -.-> Kesa["kesa"]
+    Kesa -.-> Context
+```
+
+Dotted lines mark optional inputs. `doko --hook` uses Tokyo time. A missing or inconsistent prior timestamp leaves only the current time in the clock hint. When enabled, devices can add location and bed occupancy hints. `toko` estimates expire after five minutes. `kesa` deduplicates the daily note per session and changes days at 05:00 in Tokyo.
+
+Device commands have a separate path. `mezamashi`, `akari` and `nemonogatari` call configured programs. `--dry-run` only prints the plan. The external alarm decides when to call again. See [device interfaces](update.md) and [seven examples](devices.md).
 
 ## Revision and memory compression
 
@@ -88,7 +118,7 @@ Clumping treats days as documents, relates string frequency to days covered, and
 flowchart TD
     Evidence[New conversation / material / counterexample] --> Interpret[Model judges the kind of change]
     Interpret --> Revision[Misreading / change / conflict / conditions]
-    Revision --> Fields[Revision ID, predecessor, evidence\nScope and earlier statement locations]
+    Revision --> Fields[Revision ID, predecessor, evidence<br/>Scope and earlier statement locations]
     Fields --> Check[Syntax and reference checks]
     Check --> Notes[Write current understanding]
     Notes --> Readback[Load earlier statements linked to revisions]
@@ -103,31 +133,40 @@ flowchart TD
 
 Write protection does not make every file permanently immutable. Appending experiences, normal revision, targeted language repairs, and compression have distinct entry points. `--force` is not a general bypass for routine language warnings. `--lang-ok` acknowledges only that call's language check; it cannot bypass core version or content protection.
 
+If another process edits the record first, `fuutou close yuugao` refuses to overwrite it. `fuutou reopen yuugao` preserves your draft and retrieves the current version. Compare and merge the two manually before closing again.
+
 ## Autonomous activity and reflection
 
 ```mermaid
 flowchart TD
     Trigger[Optional schedule and presence signals] --> State[OwnTime state machine]
-    State --> Value[Interest / familiarity / satiation / effort\nCalculate candidate value]
-    Value --> Select[Softmax proposal\nSource balance and activity budget]
+    State --> Value[Interest / familiarity / satiation / effort<br/>Calculate candidate value]
+    Value --> Select[Softmax proposal<br/>Source balance and activity budget]
     Select --> Agent[Separate tool-using agent loop]
     Agent --> Report[Report interest / effort / willingness]
-    Report --> Continue[Value comparison and leaky accumulation\nContinue / reselect / exit]
+    Report --> Continue[Value comparison and leaky accumulation<br/>Continue / reselect / exit]
     Continue --> State
     Agent --> Read[Read / search]
     Agent --> Make[Write / small program experiments]
     Read --> Landing[landing.json and footprint.md]
     Make --> Landing
-    Landing --> Validate[Record actual actions and progress\nVerify activity outcome]
-    Validate --> Footsteps[Daily activity records and works]
+    Landing --> Validate[Record actual actions and progress<br/>Verify activity outcome]
+    Validate --> Footsteps[Daily activity records]
     Footsteps --> Me[Reflection on own activities]
     CA[Conversation judgments with subsequent-response evidence] --> Us[Reflection on interaction]
-    Me --> Roots[Deduplicate evidence by original source\nDerived content is not new support]
+    Me --> Roots[Deduplicate evidence by original source<br/>Derived content is not new support]
     Us --> Roots
     Roots --> Candidate[Candidates open to revision from counterexamples]
     Candidate --> Search[Read back as needed]
+    Validate --> Stored
+    Validate -.-> Pending["Record pending work IDs"]
+    Pending --> Retry["Recheck run results and retry saving"]
+    Retry --> Stored["Saved work"]
+    Stored -.-> Adapter["Optional story adapter"]
 ```
 
 This combines a deterministic activity state machine with model judgments. Source classification and candidate generation in `_ayame.py` call an external model. Blank templates do not reproduce the original deployment's persona, reading plan, or schedule. Field definitions are in `OwnTime/Reflection.hs`, `Michikusa.hs`, `Records.hs`, `Types.hs`, and `Tokimori.hs`.
+
+**Saving and handing off work**　`Omoigusa.hs` tracks pending IDs in `pieces.pending`. Retries check `landing.json` again and defer results that still need review. `Tokimori.hs` schedules retries. With `story_root` configured, eligible stories can go to an external service via `bin/ukeire`. Saving and playback are separate steps.
 
 See [models and parameters](mechanisms.md) for candidate values, sampling, continuation/exit accumulation, retrieval, clumping, and evidence counts.

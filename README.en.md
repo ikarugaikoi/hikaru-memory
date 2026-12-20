@@ -2,29 +2,29 @@
 
 [中文](README.md) · **English** · [日本語](README.ja.md)
 
-Personal AI memory tools for an ongoing relationship. Hikaru preserves experiences, maintains a current understanding, retrieves relevant history in new conversations, and records why that understanding changed.
+Hikaru Memory helps an AI pick up an earlier conversation and check what was actually said. It keeps the transcript, accounts of past events and its current understanding separate. When an interpretation changes, the original words and the reasons for the revision remain available.
+
+[How it works](#overall-flow) · [Trace a memory to its source](docs/en/update.md) · [Seven everyday examples](docs/en/devices.md) · [Setup](docs/en/setup.md)
 
 > **[Hikaru Poetics — Design principles](docs/en/poetics.md)**
 >
 > Our working assumptions, the actor metaphor, and how we think about memory, input, and sustained interaction.
 
-**[Known limitations and possible improvements](docs/en/limitations.md)**: current limits, unresolved problems, and possible experiments, followed by historical association-filter results.
-
-**[LoCoMo memory experiment report](docs/en/locomo-2026-11-02.md)**: experiments from October 31 to November 2, 2026, covering transcript retrieval, a full-context baseline, memory consolidation, and conversation review, with the actual prompts, automated scores, and costs.
-
-**[Exploratory studies and negative results](experiments/README.md)** · [When Hikaru seems to forget, what should we check?](experiments/2026-12-10-11/README.en.md) (December 10–11, 2026). Includes aggregate results, offline scripts and [notes on the research behind the experiments](experiments/2026-12-10-11/SOURCES.en.md).
-
 Hikaru combines a **Haskell core with Python retrieval and support tools**, exposed through a command line to a tool-using model. It currently targets **macOS and Claude Code session logs and hooks**. Consolidation and some background activities require model calls. Memory files, indexes, and activity state are stored locally; anything supplied to a cloud model still enters that provider's context.
 
 This repository contains sanitized source, blank configuration, and integration templates. Users supply their own persona, names, private experiences, no-record phrases, location, and credentials.
 
-## Latest update
+## Recent updates
 
-**2026-12-20 · Memory sources and devices**　Reopen an original conversation, inspect revisit counts and preserve edits after a conflict. [Integration guide](docs/en/update.md) · [Seven everyday scenes](docs/en/devices.md)
+<!-- Keep the four most recent updates in descending date order across all three READMEs. -->
 
-**2026-12-19 · Evaluating memory**　Would you choose the same reply after reading a later correction? We kept the replies fixed and varied what the judge could see. The study separates factual support from conversational preference. [Results and offline checks](experiments/2026-12-19/README.en.md)
+**2026-12-20**　[Memory sources and devices](docs/en/update.md)　Trace entries to their sources, see revisit counts and check time between turns. OwnTime can retry saving work.
 
-**2026-11-04 · Feedback on repeated expressions**: An optional mechanism shows the model how recently it has used names, aliases, and recurring phrases, helping it decide whether to mention something again, rephrase it, act on it, or leave it unspoken. Integration templates and a measurement script are included. [Details](docs/en/voice-feedback.md)
+**2026-12-19**　[Evaluating memory](experiments/2026-12-19/README.en.md)　Does a judge pick a different reply when the same two replies come with different context?
+
+**2026-12-11**　[When a reply seems to forget](experiments/2026-12-10-11/README.en.md)　Check what was recorded, what was retrieved and what the model used in its reply.
+
+**2026-11-04**　[Feedback on repeated expressions](docs/en/voice-feedback.md)　Optional feedback flags names and phrases the model has used often lately.
 
 ## What it is for
 
@@ -36,7 +36,32 @@ Long-term interaction involves more than remembering preferences:
 - Which details may fade, and which commitments, corrections, and experiences should remain.
 - What the model has actually read or done, versus what it merely planned or inferred.
 
-For example, “I don't want to go out today” might initially be interpreted as a general dislike of going out. Later conversation may show that the person was simply tired that day. The transcript remains intact; the current understanding can change; earlier statements linked to a revision can be displayed alongside that revision. Repeatedly retrieving or paraphrasing the same statement does not make it multiple independent pieces of evidence.
+Suppose you once said, “I want to stay in today.” When planning another weekend, Hikaru can reopen that exchange and read the next line, “My legs are sore after walking all day yesterday.” You might just have needed a day to rest. A hike can stay on the list.
+
+## Overall flow
+
+![From archived conversations to recall, time and optional device context for a reply](docs/en/flow.svg)
+
+<details>
+<summary>Trace an entry back to the conversation</summary>
+
+```mermaid
+flowchart TD
+    Q["Remember the wording"] --> Literal["yuugao quote"]
+    T["Remember the idea"] --> Semantic["yuugao find"]
+    Literal --> U["Utterance key"]
+    Semantic --> E["Entry key"]
+    U --> Check{"yuugao show<br/>Current and visible?"}
+    E --> Check
+    Check -->|Usable source| Scene["Original words, nearby turns and revisions"]
+    Check -->|Stale key| Retry["Search again for a fresh key"]
+    Check -->|No usable source| Stop["Leave it open"]
+    Scene --> More["yuugao turn<br/>Use an edge key with mae or ato"]
+```
+
+</details>
+
+[Architecture](docs/en/architecture.md) · [Models and parameters](docs/en/mechanisms.md) · [All tools](docs/en/tools.md) · [Setup](docs/en/setup.md) · [Research map](docs/en/biblia.md) · [Validation](docs/en/validation.md)
 
 ## Core design
 
@@ -63,13 +88,15 @@ There are four kinds of revision: **an earlier misinterpretation, a subsequent c
 
 Revisions carry IDs, evidence, scope, and locations of earlier statements. When earlier records linked to a revision are loaded at session start or retrieved, the tools attach revision notes without altering the originals. Haskell checks structure and reference boundaries; the model judges meaning and context. Types can prevent missing fields, invalid paths, and bypasses of particular write procedures. They cannot prove an interpretation correct.
 
-### 3. Three paths for recall
+### 3. When an earlier conversation comes back
 
-- **Session-start context** assembles current understanding, recent diary entries, experiences, and pending matters.
-- **Active retrieval** uses `omoide` when the model needs past evidence. BM25 lexical retrieval and BGE-M3 semantic retrieval are combined with RRF. Date/source filters and neighboring passages support further searches.
-- **Shared-experience association** builds an “entity → sessions where it was mentioned” timeline from aliases in current-understanding entries. A current mention can retrieve a previous passage and deliver at most one short excerpt. The model decides whether to use it.
+- **At session start**, `mezame` brings in recent diary entries, current understanding, experiences and open tasks. Longer results are paginated.
+- **When checking a detail**, use `yuugao quote` for remembered words or `yuugao find` for a related entry. Pass the returned key to `show`, then use `turn` to read in either direction. For a wider search across dates and sources, `omoide` can combine BM25 and BGE-M3 rankings with RRF.
+- **When a topic returns**, `taguri_hook` can follow an alias to a previous session and deliver at most one timeline excerpt. Suggestions from current entries and reflections have separate controls. The model can check them further or leave them aside.
 
 Automatic association needs selective entry points. General-language frequency and **local clumping** suppress expressions that are both common and dispersed; alias ambiguity is handled separately. Clumping uses Poisson expected coverage calibrated against the empirical distribution of similarly frequent strings. It decides whether an alias should trigger association, **not whether an experience deserves retention, and it does not restrict active retrieval**.
+
+If three `omoide` searches return the same passage, optional [revisit statistics](docs/en/update.md) show **3 events, 1 position and 1 revisited position** under active search. Each channel counts separately. These counts cannot tell you how often the model used the passage in a reply.
 
 ### 4. Review what happened in the conversation before forming reflections
 
@@ -107,9 +134,17 @@ Activities leave records of what was actually read or done, material progress, w
 
 This module has additional environment dependencies. The repository includes its state machine, tools, and integration templates; installation does not launch a model, configure phone location, or register scheduled jobs.
 
+A story can be finished even if the save was interrupted. OwnTime keeps track of pending work and can retry the save. A configured external story service can receive completed pieces and handle playback.
+
 ### 7. Remember an experience without repeating its wording
 
 Optional expression feedback reports recent use of names, aliases, and stock expressions at conversation opening and on user messages. Protected quotations carry separate contextual guidance; their preservation does not depend on frequency. The model decides whether to reuse the wording, rephrase it, reflect the memory in a choice, or leave it unspoken. Replies are not rewritten automatically. See [expression feedback and integration](docs/en/voice-feedback.md).
+
+### 8. How much time has passed since the last message?
+
+“Morning” can follow a conversation a few minutes ago or a whole night away. With `doko --hook` connected, the model gets the current time without any devices. A reliable previous timestamp gives it the gap between turns as well.
+
+Device support is off by default. If someone says “I’m up” but a bedside sensor still indicates occupancy over several minutes, an external alarm can check again. This repository provides the state estimate and the interface. See [seven examples](docs/en/devices.md) and [device data handling](docs/en/update.md).
 
 ## Memory processing
 
@@ -125,51 +160,6 @@ Optional expression feedback reports recent use of names, aliases, and stock exp
 For an alias occurring cf times over N days, uniform random dispersion predicts `N × (1 − exp(−cf/N))` covered days. The empirical distribution of similarly frequent strings calibrates this reference to identify concentration in particular experiences. This score controls association entry points, not truth or retention value.
 
 See [Mathematical models for decisions and memory](docs/en/mechanisms.md) for equations, defaults, state updates, and source locations. Parameters are current engineering choices; interest, context, and evidential relationships still require model judgment.
-
-## Overall flow
-
-![Hikaru functional overview](docs/en/flow.svg)
-
-```mermaid
-flowchart TD
-    User[Current conversation] --> Host[Host model and tool loop]
-    Host --> Logs[Client logs]
-    Logs --> Collect[Collect and merge sessions\nDetermine no-record intervals]
-    Collect --> Raw[Archivable transcript and images]
-    Raw --> Mark[Mechanical conversation cues]
-    Mark --> Review[Contextual review\nJudgment and rereading]
-    Review --> Diary[Recent diary]
-    Review --> Understanding[Current understanding and revisions]
-    Host --> Write[Controlled writes\nVersion and content checks]
-    Write --> Experiences[Accumulated experiences]
-    Write --> Understanding
-    Write --> Pending[Commitments and pending matters]
-    Understanding --> Corrections[Revision notes on earlier statements]
-    Raw --> Catalog[Rebuildable catalog and indexes]
-    Review --> Catalog
-    Understanding --> Catalog
-    Experiences --> Catalog
-    Catalog --> Search[Active retrieval\nBM25 + BGE-M3 + RRF]
-    Catalog --> Timeline[Entity-alias timeline\nTrigger filtering and excerpts]
-    Diary --> Wake[Session-start context]
-    Understanding --> Wake
-    Experiences --> Wake
-    Pending --> Wake
-    Corrections --> Wake
-    Corrections --> Search
-    Search --> Host
-    Timeline --> Host
-    Wake --> Host
-    Experiences --> Fade[Compression plan and protections]
-    Fade --> Write
-    Review --> Reflection[Reflection candidates\nIndependent evidence and counterexamples]
-    Activity[Optional autonomous activity] --> Footprint[Material progress and actual activity]
-    Footprint --> Reflection
-    Footprint --> Catalog
-    Reflection --> Catalog
-```
-
-[Architecture](docs/en/architecture.md) · [Models and parameters](docs/en/mechanisms.md) · [All tools](docs/en/tools.md) · [Setup](docs/en/setup.md) · [Research map](docs/en/biblia.md) · [Validation](docs/en/validation.md)
 
 ## Getting started
 
@@ -200,11 +190,20 @@ Configure the persona and tool-use instructions using the [English host template
 | Retrieval and indexing | Python, BM25, BGE-M3, NumPy, RRF | Transcript chunks, hybrid recall, catalog rebuilding, alias timelines |
 | Review and reflection | Tool-using model with explicit source/evidence structures | Interpret interaction, form summaries and hypotheses, identify counterexamples, decide responses |
 | Minimal language check | Python character rules, optional fugashi/UniDic | Flag suspicious forms for review without rewriting meaning or voice |
-| Optional external inputs | OwnTracks/location events, media state, environmental sensors | Sourced current-state inputs, enabled as needed |
+| Time and revisit counts | `doko --hook`, `_note_read`, SQLite | Provide timing context and optionally count occurrences of source positions by channel |
+| Devices | Wi-Fi, optional geofences, bedside and room sensors, external programs | Estimate current state and call configured alarm, lighting and story adapters |
+
+## Experiments and limitations
+
+**[Known limitations and possible improvements](docs/en/limitations.md)**: current limits, unresolved problems, and possible experiments, followed by historical association-filter results.
+
+**[LoCoMo memory experiment report](docs/en/locomo-2026-11-02.md)**: experiments from October 31 to November 2, 2026, covering transcript retrieval, a full-context baseline, memory consolidation, and conversation review, with the actual prompts, automated scores, and costs.
+
+**[Exploratory studies and negative results](experiments/README.md)** · [When Hikaru seems to forget, what should we check?](experiments/2026-12-10-11/README.en.md) (December 10–11, 2026). Includes aggregate results, offline scripts and [notes on the research behind the experiments](experiments/2026-12-10-11/SOURCES.en.md).
 
 ## Release scope
 
-Includes runtime source, third-party notices, blank templates, and synthetic validation scripts. Excludes private memories, chat logs, photos, original persona text, credentials, coordinates, old binaries, and historical Git commits.
+The source includes runtime code, third-party notices, blank templates and synthetic tests. Configure personal data and credentials locally. The source ZIP contains only the files on the release list. The GitHub repository retains its commit history.
 
 Some formats retain Japanese markers and filenames, and tool output and format guidance remain primarily Japanese. These docs explain their functions; this translation does not localize runtime syntax. This is a source release that users can inspect and adapt, not a cross-platform installer. See [validation](docs/en/validation.md).
 
