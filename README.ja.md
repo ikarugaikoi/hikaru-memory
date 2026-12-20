@@ -18,6 +18,8 @@ Hikaru は **Haskell コアと Python の検索・補助ツール**からなり�
 
 <!-- Keep the four most recent updates in descending date order across all three READMEs. -->
 
+**2026-12-20**　[記憶と返事をめぐる八つの実験](experiments/2026-12-20/README.ja.md)　命中率94%は偶然とどれほど違うのか。直前の発言を加えるとなぜ見落としが増えたのか。データと再集計用のコードを公開しました。
+
 **2026-12-20**　[記憶の出典と機器連携](docs/ja/update.md)　元の発言をたどり、再訪の集計や発言の間隔を確認できます。OwnTime は作品の保存を再試行できます。
 
 **2026-12-19**　[記憶の評価方法](experiments/2026-12-19/README.ja.md)　二つの返事はそのままに、評価者に見せる文脈を変えると、選ぶ返事も変わるかを調べました。

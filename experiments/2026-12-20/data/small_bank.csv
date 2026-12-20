@@ -1,0 +1,7 @@
+method,any,all,pairs,mean_sent
+both,34,30,38,2.4444
+user_only,35,30,37,2.3333
+popular_matched,35,31,39,2.4444
+archive,2,2,2,0.1667
+send_four,36,36,44,4.0
+random_expected,32.9843,29.4731,37.0477,2.616

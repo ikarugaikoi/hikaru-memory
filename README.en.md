@@ -18,6 +18,8 @@ This repository contains sanitized source, blank configuration, and integration 
 
 <!-- Keep the four most recent updates in descending date order across all three READMEs. -->
 
+**2026-12-20**　[Eight studies on memory and replies](experiments/2026-12-20/README.en.md)　How far above chance is 94%? When does extra context hurt retrieval? Includes data and offline checks.
+
 **2026-12-20**　[Memory sources and devices](docs/en/update.md)　Trace entries to their sources, see revisit counts and check time between turns. OwnTime can retry saving work.
 
 **2026-12-19**　[Evaluating memory](experiments/2026-12-19/README.en.md)　Does a judge pick a different reply when the same two replies come with different context?

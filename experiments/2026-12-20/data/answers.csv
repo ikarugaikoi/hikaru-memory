@@ -1,0 +1,4 @@
+arm,n,sought,sufficient,explicit,compatible,need,sufficient_and_explicit,any_gap
+A,20,6,4,4,7,19,2,8
+B,20,5,20,10,5,19,10,8
+C,20,6,0,2,11,19,0,10

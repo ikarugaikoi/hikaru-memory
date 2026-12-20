@@ -18,6 +18,8 @@ Hikaru 由 **Haskell 核心 + Python 检索与辅助工具**组成，通过命�
 
 <!-- Keep the four most recent updates in descending date order across all three READMEs. -->
 
+**2026-12-20**　[记忆与回答的八组实验](experiments/2026-12-20/README.md)　94% 的命中率离随机有多远？多读几句为什么会漏掉旧事？附数据和复算脚本。
+
 **2026-12-20**　[记忆溯源与设备联动](docs/update.md)　从条目查回原话，查看再访统计和发言间隔。OwnTime 支持重试保存作品。
 
 **2026-12-19**　[记忆评测方法](experiments/2026-12-19/README.md)　固定两份回复，改变评委能看到的上下文，看看结论会不会变。
