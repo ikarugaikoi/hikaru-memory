@@ -2,6 +2,8 @@
 
 [中文](../setup.md) · [English](../en/setup.md) · **日本語** · [トップ](../../README.ja.md)
 
+> 既存の環境では実行ファイルと索引の再構築が必要です。[更新手順](corrections.md)を確認してください。
+
 [出典の検索、再訪、時刻、機器の設定](update.md) · [七つの例](devices.md)
 
 ## 環境と対象範囲
@@ -56,7 +58,7 @@ cd ../..
 python3 scripts/build.py --package-db /path/to/ghc-9.10.3-xxxx/package.db
 ```
 
-ビルドスクリプトはログと中間生成物を `.build/` に置きます。コンパイル用の子プロセスはネットワークに接続できず、書き込み先もビルドディレクトリに限定されます。`.tools/bin/hikaru-core` と `.tools/bin/hikaru-owntime` を生成し、コマンドのローカル別名を作ります。定期タスクの登録やサービス起動は行いません。
+ビルドスクリプトはログと中間生成物を `.build/` に置きます。コンパイル用の子プロセスはネットワークに接続できず、書き込み先もビルドディレクトリに限定されます。`.tools/bin/hikaru-core`、`.tools/bin/hikaru-owntime`、`.tools/bin/hikaru-misekechi` を生成し、コマンドのローカル別名を作ります。定期タスクの登録やサービス起動は行いません。
 
 ## 3. 基本確認と接続
 

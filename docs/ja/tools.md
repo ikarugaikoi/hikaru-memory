@@ -54,7 +54,7 @@
 | `_embed --status` / `--stop` / `--prune` | このインスタンスのワーカー の確認・停止、無効になったベクトルの削除 |
 | `_yonotsune.py` | 対象の別名について、一般的な使用頻度を事前計算して保存。頻度不明を高頻度とは扱わない |
 | `_ayame.py` | 会話判断や活動から内省候補を作り、支持・反例・更新・再浮上を記録。一部コマンドはモデルを呼び出す |
-| `_misekechi.py` | Python 側で理解の更新履歴を読み、注記を付ける共通実装。独自に意味を判断するモデルではない |
+| `_misekechi.py` | 検索・索引作成時にパイプを通じて Haskell の `hikaru-misekechi` を呼び出し、[更新履歴と注記](corrections.md)を取得 |
 
 `omoide --mode hybrid` は BM25 と意味検索を統合します。`--since`、`--until`、`--only` で範囲、`--context` で隣接区間を指定し、`--explain` で各経路の点数を表示します。既定は原文検索、`--all` は他の記憶記録も対象にします。
 
@@ -102,7 +102,7 @@
 ## 導入・検証スクリプト
 
 - `scripts/configure.py`：合言葉を検証し、Python/Haskell 共通のローカル値と空記録を作る。既存記録は上書きしない。
-- `scripts/build.py`：独立した macOS コンパイル用サンドボックスでコアと OwnTime をビルド。
+- `scripts/build.py` は独立した macOS サンドボックス内でコア、OwnTime、更新履歴を読む補助プログラムをビルドします。
 - `scripts/hikaru`：このインストール先のパスをツールに渡す。
 - `tests/smoke.py`：一時インストールに合成入力を与え、主要経路を検証。
 - `scripts/package.py`：公開許可リストにあるファイルだけをアーカイブに含め、ローカル生成データとバイナリを除外。

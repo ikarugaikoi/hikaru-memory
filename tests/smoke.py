@@ -48,11 +48,15 @@ def main():
         if args.package_db:
             subprocess.run([sys.executable,str(root/'scripts/build.py'),'--package-db',str(args.package_db.resolve())],check=True,env=env)
             ok('build in relocated synthetic installation')
-        elif not (root/'.tools/bin/hikaru-core').is_file():
+        elif not all((root/'.tools/bin'/name).is_file() for name in ('hikaru-core','hikaru-owntime','hikaru-misekechi')):
             sys.exit('Pass --package-db to compile synthetic binaries')
         else:
             shutil.copyfile(SOURCE/'.local/compiled-settings.sha256',root/'.local/compiled-settings.sha256')
         tool('fuutou','status');ok('relocated core status')
+        for suite, count in [('misekechi',36), ('strobe-day',75)]:
+            result = run([f'.tools/haskell-src/checks/{suite}/run.py'])
+            assert result.stdout.strip() == f'ok {count}', result.stdout
+            ok(f'{suite} ({result.stdout.strip()})')
         assert '現在の理解' in tool('fuutou','show','yuugao').stdout;ok('read empty current-understanding record')
         patch=root/'.local/work/new.txt';patch.write_text('### 2026年10月30日\n\n青い箱を見た。\n')
         tool('fuutou','append','strobe',str(patch));assert '青い箱' in tool('fuutou','show','strobe').stdout;ok('language-checked append and read')
@@ -145,6 +149,27 @@ def main():
         env["HIKARU_SYNTHETIC_CHECK"]="1"
         assert "SYNTHETIC_SCENARIOS_PASSED" in run(["checks.py"]).stdout
         ok("ranking, clock, exclusions, revisit counts, sleep and adapter scenarios")
+        # An impossible date must neither turn into a verified link nor break
+        # the other quote in the same entry. Exercise the real CLI boundary.
+        dst.write_bytes(base64.b64encode((
+            "# 現在の理解\n\n### 青い箱\n- 一言：合成テスト用の箱。\n"
+            "- ユーザーの言葉：「PUBLIC BEFORE」（2026-02-30）\n"
+            "- ユーザーの言葉：「PUBLIC AFTER」（2026-10-30）\n"
+        ).encode()))
+        (root/'.ストロボメモリー.md.b64').write_bytes(base64.b64encode((
+            "# ストロボメモリー\n\n## 2026年2月30日\n\n- 「PUBLIC BEFORE」（ねゆき）\n\n"
+            "## 2026年10月30日\n\n- 「PUBLIC AFTER」（ねゆき）\n"
+        ).encode()))
+        tool("fuutou","misekechi")
+        tool("_koyori","--rebuild")
+        snapshot=json.loads(tool("_dedokoro","build").stdout)["snapshot"]
+        def resolve(entry):
+            return json.loads(tool("_dedokoro","resolve","--key",snapshot+":"+entry).stdout)
+        assert resolve("Y0")["status"] == {"pending":1,"usable":1}
+        assert resolve("S5")["state"] == "not_indexed"
+        assert resolve("S9")["state"] == "ok"
+        assert "PUBLIC AFTER" in tool("yuugao","quote","PUBLIC AFTER","--side","user").stdout
+        ok("unreadable dates leave unrelated evidence available after a rebuild")
         configfile=root/'.local/privacy.json';configfile.write_text(configfile.read_text()+' ')
         assert tool('fuutou','status',code=None).returncode!=0
         assert run(['-c','import sys;sys.path.insert(0,".tools");import _hk'],code=None).returncode!=0

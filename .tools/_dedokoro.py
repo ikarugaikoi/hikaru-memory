@@ -24,7 +24,7 @@ TOOLS = HERE
 sys.path.insert(0, str(TOOLS))
 import _hk                          # noqa: E402  entry_datetime / ts
 import omoide                       # noqa: E402  chunks / name_of / SPEAKER
-import _misekechi as ms             # noqa: E402  parse / walk / _hits / chain / tip
+import _misekechi as ms             # noqa: E402  chain / tip / norm_name / named / trace_hits（読み方は核。ここは口）
 import _taguri_revision as tr       # noqa: E402  index / correction（今の訂正の確かめ方そのもの）
 import _taguri_guard as guard       # noqa: E402  eligible（時刻と除外の決まり）
 import _tomonari_koe as voice       # noqa: E402  day_excluded
@@ -33,10 +33,10 @@ from _tool_data import read_protected_text  # noqa: E402
 SCHEMA = 3
 OFFICIAL = ("omoide.py", "_misekechi.py", "_taguri_revision.py", "_taguri_guard.py", "_tomonari_koe.py",
             "_hk.py", "_tool_data.py", "_koyori.py")
+CORE = "bin/hikaru-misekechi"       # 直しの読み方そのもの（_misekechi.py は、その口）。版の印に、この程序の中身も入れる
 QUOTE_MIN = 8
 QUOTE = re.compile(r"「([^「」]{2,})」")
 KEEP = re.compile(r"[（(](ねゆき|いけび)[）)]\s*$")
-STROBE_DAY = re.compile(r"^## (\d{4})年(\d{1,2})月(\d{1,2})日")
 SID = r"[0-9a-f]{3,}(?:-[0-9a-f]+)*-?"
 HEAD = re.compile(r"^\*\*(ふ|Claude)：\*\*\s*（(\d{1,2}):(\d{2})(?::(\d{2}))?(?:・(" + SID + r"))?）")
 FIELD = re.compile(r"^- ([^:：「｜|]+?)[:：]\s*(.*)")
@@ -98,6 +98,18 @@ def sha256_file(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+_core_seen = {}
+
+
+def core_stamp():
+    """Include the installed helper in the index fingerprint, once per image."""
+    key = ms.image()
+    if key not in _core_seen:
+        _core_seen.clear()
+        _core_seen[key] = sha256_file(ms.CORE)
+    return _core_seen[key]
+
+
 class World:
     def __init__(self, root, check_code=None):
         self.root = Path(root)
@@ -137,6 +149,7 @@ def stamps(w):
         inputs[name] = [p.stat().st_size, p.stat().st_mtime_ns, sha256_file(p)] if p.exists() else None
     code = {"_dedokoro.py": sha256_file(HERE / "_dedokoro.py")}
     code.update({n: sha256_file(TOOLS / n) for n in OFFICIAL})
+    code[CORE] = core_stamp()
     return {"schema": SCHEMA, "root": "real" if w.real else "synthetic", "inputs": inputs,
             "sources": signature(w), "code": code}
 
@@ -335,17 +348,20 @@ def quotes_in(values):
 
 
 def parse_strobe(text):
-    rows, day, section = [], None, False
+    rows, day, section, unreadable = [], None, False, False
     for n, line in enumerate(text.splitlines(), 1):
         if line.startswith("# "):
             day, section = None, False
         if line.startswith("## "):
             section = True
-            m = STROBE_DAY.match(line)
-            day = date(int(m[1]), int(m[2]), int(m[3])) if m else None
+            d = _hk.strobe_day(line)
+            if d is None:
+                day = None
+            else:     # 読めない日の見出し：次に日の読める見出しが来るまで、日を決めない（前の日を引き継がない）
+                day, unreadable = (None, True) if d == _hk.UNREADABLE else (d, False)
         elif line.lstrip().startswith("- "):
             k = KEEP.search(line)
-            rows.append({"line": n, "day": day, "mark": k[1] if k else None, "section": section,
+            rows.append({"line": n, "day": day, "mark": k[1] if k else None, "section": section, "unreadable": unreadable,
                          "quotes": [{"occ": o, "q": nfc(m[1].strip()), "raw": m[1].strip()}
                                     for o, m in enumerate(QUOTE.finditer(line), 1)]})
     return rows
@@ -474,7 +490,9 @@ def compute(w, fail_at=None):
                 finish(link(key, anchor, "yuugao_quote", "quote", corpus=corpus, status="none",
                             reason="only_assistant" if hc else "no_match"), it["title"])
                 continue
-            if st and not day_safe(st["day"], rg):
+            # 書き添えた日が暦の日として読めないとき（全角の数字、無い日）は、外した日かどうかを確かめられない。
+            # どの発話の日とも合わないので、下で「合わない」か「決めない」になり、使える行にはならない。
+            if st and tr.outside(st["day"], rg) is False:
                 for k in hu:
                     finish(link(key, anchor, "yuugao_quote", "quote", k=k, corpus=corpus, resolution="candidate",
                                 status="pending", reason="scope_incomplete", claim="verbatim_user"), it["title"])
@@ -500,7 +518,7 @@ def compute(w, fail_at=None):
     keeps = {k["line"]: k for k in cat.get("keeps", [])}
     for row in parse_strobe(stext):
         if not row["section"] or row["day"] is None:
-            stats["strobe_undated"] += 1
+            stats["strobe_unreadable_day" if row["unreadable"] else "strobe_undated"] += 1
             continue
         if not day_safe(row["day"], rg):
             stats["strobe_out_of_scope"] += 1
@@ -601,7 +619,7 @@ def compute(w, fail_at=None):
                 anchor = f"trace:{r['id']}:{t_n}"
                 name = ms.norm_name(t["name"])
                 stats["trace_" + (name.split(":")[0] or "unknown")] += 1
-                if not name.startswith("tm:") or not ms.TRACE_NAME.fullmatch(name) or not t["clue"]:
+                if not name.startswith("tm:") or not ms.named(t) or not t["clue"]:
                     finish(link(key, anchor, "revision_trace", "old_wording", corpus=corpus, status="none",
                                 reason="unsupported_trace"), thing)
                     continue
@@ -611,7 +629,7 @@ def compute(w, fail_at=None):
                     finish(link(key, anchor, "revision_trace", "old_wording", corpus=corpus, status="none",
                                 reason="no_match"), thing)
                     continue
-                hits, _ = ms._hits(t, ms.walk(name, "\n\n".join(vis)), name)
+                hits = ms.trace_hits(t, name, vis)
                 cks = sorted({c for c in (chunk_of_line(vis, h) for h in hits) if c is not None})
                 ks = [corpus.by_pos[(rel, c)] for c in cks if (rel, c) in corpus.by_pos]
                 if not ks:
@@ -860,7 +878,7 @@ def recheck(r, entry, items, strobe_rows, manual_now, ix, e, body, path, chunk, 
             name = ms.norm_name(t["name"]) if t else ""
             if not t or name != f"tm:{path[len(TM):-len('.md.b64')]}" or not path.startswith(TM):
                 return False
-            hits = ms._hits(t, ms.walk(name, "\n\n".join(vis)), name)[0]
+            hits = ms.trace_hits(t, name, vis)
             return len(hits) == 1 and chunk_of_line(vis, hits[0]) == chunk
         basis = rev["f"].get("よりどころ", "")
         q = next((q for q in quotes_in([basis]) if str(q["occ"]) == n), None) if basis.startswith("ユーザーの言葉") else None
@@ -1043,7 +1061,7 @@ def main():
             return public(summarize_resolve(resolve(w, a.out, snap, entry, a.anchor)))
         if a.cmd == "expand":
             return public(summarize_expand(expand(w, a.out, snap, entry, a.anchor, a.limit)))
-    except Stop as s:
+    except (Stop, ms.Unavailable) as s:     # 核の口が使えないときも、決まった名前だけを出して止まる
         public({"state": "stopped", "reason": s.args[0]})
         sys.exit(1)
 

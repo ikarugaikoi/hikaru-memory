@@ -2,6 +2,8 @@
 
 [中文](../update.md) · **English** · [日本語](../ja/update.md) · [Seven device examples](devices.md) · [Home](../../README.en.md)
 
+For an example of how a note gets attached to an earlier statement, see [Which day is the bookshop closed?](corrections.md)
+
 Follow [setup](setup.md) in a separate installation. Run these commands at its root. Install NumPy for retrieval. Literal lookup works without downloading an embedding model.
 
 ```sh

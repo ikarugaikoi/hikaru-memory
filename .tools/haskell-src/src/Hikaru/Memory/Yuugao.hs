@@ -10,10 +10,10 @@ module Hikaru.Memory.Yuugao
   , entryNo, entryName, entryStart, entryEnd, entryBlock, entryRevisions
   , revisionNo, revisionId, revisionKind, revisionKindText, revisionMeaning, revisionMissing
   , revisionEntry, revisionEntryName, revisionTraces, revisionPrev, revisionStart, revisionEnd
-  , revisionSource, revisionLines
+  , revisionSource, revisionLines, revisionFields, revisionIndent
   , traceName, tracePlace, traceSpeaker, traceClue, traceLine, traceValidName
   , value, revisionAt, entryAt, kinds, retireKinds, fields, sources, needed, kindName, fieldName
-  , reference, markdownHeading, ymdSearch, ymSearch, dayOf, since, normName
+  , reference, markdownHeading, ymdSearch, ymSearch, ymdAll, dayOf, since, normName
   , growthFields, grown
   ) where
 
@@ -23,7 +23,7 @@ import Data.List (find, intercalate, isPrefixOf, stripPrefix)
 import Data.List.NonEmpty (NonEmpty(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
-import Data.Maybe (fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe)
 import Data.Time (Day, addDays, fromGregorianValid, gregorianMonthLength)
 import Data.Time.Calendar.WeekDate (toWeekDate)
 import Data.Void (Void)
@@ -278,6 +278,10 @@ validTraceName = maybe False (const True) . parseMaybe (choice
 ymdSearch, ymSearch :: String -> Maybe String
 ymdSearch = search ymdP
 ymSearch = search ymP
+-- | Every date-shaped run, leftmost first and without overlap (the order
+-- @re.findall@ gave the delivery check). Same production as 'ymdSearch'.
+ymdAll :: String -> [String]
+ymdAll = maybe [] catMaybes . parseMaybe (many ((Just <$> try ymdP) <|> (Nothing <$ anySingle)))
 dayOf :: String -> Maybe Day
 dayOf text = do
   raw <- ymdSearch text
@@ -515,6 +519,12 @@ revisionPrev = rPrev . syntax
 revisionStart, revisionEnd :: Revision -> Int
 revisionStart = rStart . syntax
 revisionEnd = rEnd . syntax
+-- | Fields in written order, first spelling of a repeated key only, with
+-- folded continuation lines. Read-only view for callers outside the core.
+revisionFields :: Revision -> [(FieldName,String)]
+revisionFields = rFields . syntax
+revisionIndent :: Revision -> Int
+revisionIndent = rIndent . syntax
 traceName, tracePlace, traceClue :: Trace -> String
 traceName (Trace name _ _ _ _ _) = name
 tracePlace (Trace _ place _ _ _ _) = place

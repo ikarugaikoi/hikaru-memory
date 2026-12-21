@@ -2,6 +2,8 @@
 
 **中文** · [English](en/setup.md) · [日本語](ja/setup.md) · [首页](../README.md)
 
+> 更新已有安装前，请先看[升级步骤](corrections.md)。新版本需要重新编译并重建索引。
+
 [来源检索、再访统计、时间提示与设备配置](update.md) · [七个设备案例](devices.md)
 
 ## 环境与范围
@@ -52,7 +54,7 @@ cd ../..
 python3 scripts/build.py --package-db /path/to/ghc-9.10.3-xxxx/package.db
 ```
 
-构建脚本将日志和中间文件放入本仓库 `.build/`，编译子进程禁止网络、只允许写构建目录。产物为 `.tools/bin/hikaru-core`、`.tools/bin/hikaru-owntime`，并创建各命令的本地别名。不会安装定时任务或启动服务。
+构建脚本将日志和中间文件放入本仓库 `.build/`，编译子进程禁止网络、只允许写构建目录。产物为 `.tools/bin/hikaru-core`、`.tools/bin/hikaru-owntime` 和 `.tools/bin/hikaru-misekechi`，并创建各命令的本地别名。不会安装定时任务或启动服务。
 
 ## 3. 基础检查与接入
 

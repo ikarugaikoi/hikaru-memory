@@ -57,6 +57,46 @@ def chunks(text):
     return [c for c in out if c]
 
 
+def chunk_of_lines(text):
+    """Map source lines to chunks by position, leaving separators unassigned. Keep in sync with chunks()."""
+    lines = text.splitlines(keepends=True)
+    owner, n = [None] * len(lines), 0
+    if any(is_head(l) for l in text.splitlines()):
+        groups, cur = [], []
+        for i, l in enumerate(text.splitlines()):
+            if is_head(l) and cur:
+                groups.append(cur)
+                cur = []
+            cur.append((i, l))
+        groups.append(cur)
+        for group in groups:
+            if "\n".join(l for _, l in group).strip():
+                for i, _ in group:
+                    owner[i] = n
+                n += 1
+        return owner
+    starts, at = [], 0
+    for l in lines:
+        starts.append(at)
+        at += len(l)
+    pieces, at = [], 0
+    for m in re.finditer(r"\n\s*\n", text):
+        pieces.append((at, m.start()))
+        at = m.end()
+    pieces.append((at, len(text)))
+    i = 0
+    for a, b in pieces:
+        if not text[a:b].strip():
+            continue
+        while i < len(lines) and starts[i] < a:
+            i += 1
+        while i < len(lines) and starts[i] < b:
+            owner[i] = n
+            i += 1
+        n += 1
+    return owner
+
+
 def name_of(rel):
 
     m = DATE_IN_NAME.search(rel)
@@ -182,8 +222,10 @@ def chunk_places(rel, cs):
         def turn(line, cur):
             if not line.startswith("## "):
                 return cur
-            m = _koyori.STROBE_DAY.match(line)
-            return f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}" if m else None
+            d = _hk.strobe_day(line)
+            if d is None:
+                return cur if cur == _hk.UNREADABLE else None
+            return d if d == _hk.UNREADABLE else d.isoformat()
         days = days_within(cs, turn)
     else:
         m = DATE_IN_NAME.search(name)
@@ -205,16 +247,17 @@ def days_within(cs, turn):
 
 
 def hidden_chunks(docs, ranges):
-
-
-    if not ranges:
-        return {}
+    """Exclude private chunks and any Strobe chunk that includes content under an unreadable day."""
+    import _koyori
     import _taguri_guard as guard
     files, out = {}, {}
     for rel, _, cs in docs:
         files.setdefault(rel, cs)
     for rel, cs in files.items():
-        hide = {j for j, es in enumerate(chunk_places(rel, cs)) if not all(guard.eligible(e, ranges) for e in es)}
+        if not ranges and rel != _koyori.STROBE.name:
+            continue
+        hide = {j for j, es in enumerate(chunk_places(rel, cs))
+                if any(e["day"] == _hk.UNREADABLE for e in es) or not all(guard.eligible(e, ranges) for e in es)}
         if hide:
             out[rel] = hide
     return out

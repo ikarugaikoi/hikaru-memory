@@ -8,7 +8,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from _hk import JST, hikaru_day
+from _hk import JST, UNREADABLE, hikaru_day, strobe_day
 from _tool_data import ConversationLogError, conversation_rows, read_protected_text as read_sealed, run_cli
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,13 +21,13 @@ HEAD = ("[kotozute] 前回の確認以降に別の会話から追加された記
 
 
 def recent(text, today):
-
+    """Ignore invalid day headings and resume under a valid date."""
     out, head, keep = [], None, False
     for line in text.splitlines():
-        m = re.match(r"^## (\d{4})年(\d{1,2})月(\d{1,2})日", line)
-        if m:
+        day = strobe_day(line)
+        if day is not None:
             head = line
-            keep = (today - dt.date(int(m[1]), int(m[2]), int(m[3]))).days <= DAYS
+            keep = day != UNREADABLE and (today - day).days <= DAYS
             continue
         if line.startswith("#"):
             keep = False

@@ -2,6 +2,17 @@
 
 [中文](../validation.md) · **English** · [日本語](../ja/validation.md) · [Home](../../README.en.md)
 
+## 2026-12-21 · [Memory revisions and dates](corrections.md)
+
+All three binaries were built from source in a temporary path containing spaces on macOS with GHC 9.10.3 and Python 3.12.12. **All 27 integration checks passed**, including suites of 36 revision checks and 75 date checks. A separate case within the 27 rebuilt the catalog and source index via the CLI. An invalid heading was skipped and a valid quote in an entry with a misdated quote remained searchable. All 17 voice cases and 23 additional checks also passed.
+
+Checks used synthetic records, preinstalled dependencies and a network-disabled sandbox. They did not exercise real conversations, hardware, model inference or performance benchmarks. Substitute the [local package database path](setup.md) below.
+
+~~~bash
+python3 tests/smoke.py --package-db /path/to/ghc-9.10.3-xxxx/package.db
+python3 -B tests/voice_feedback.py
+~~~
+
 ## 2026-12-20 · Local review
 
 Built from a temporary path containing spaces on macOS with Python 3.12.12 and a preinstalled GHC 9.10.3 package database. All 24 integration checks, 17 voice cases and 23 additional checks passed. OwnTime also passed one two-day synthetic pair, one damaged-input round and three concurrency rounds, including a long absence. Tests used synthetic inputs, fake adapters and no network. Physical sensors, external voice services, model generation, full embedding retrieval and dependency installation on a fresh machine remain untested.

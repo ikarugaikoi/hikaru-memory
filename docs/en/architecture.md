@@ -114,6 +114,8 @@ Device commands have a separate path. `mezamashi`, `akari` and `nemonogatari` ca
 
 ## Revision and memory compression
 
+Session start and save operations call the Haskell revision modules directly. Search and source indexing call `hikaru-misekechi` through `_misekechi.py` for the same revision chains, passage matching and annotations. `_taguri_revision.py` checks sources and excluded periods for automatic delivery. See [examples and date boundaries](corrections.md).
+
 ```mermaid
 flowchart TD
     Evidence[New conversation / material / counterexample] --> Interpret[Model judges the kind of change]

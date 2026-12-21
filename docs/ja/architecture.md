@@ -114,6 +114,8 @@ flowchart TD
 
 ## 理解の更新と記憶の圧縮
 
+会話開始時と保存時には Haskell の更新処理を直接呼び出します。検索や出典の索引作成では `_misekechi.py` から `hikaru-misekechi` を呼び、同じ規則で履歴と原文をたどり、注記を付けます。自動で届ける際は `_taguri_revision.py` が出典と除外期間を確認します。[具体例と日付の扱い](corrections.md)も参照してください。
+
 ```mermaid
 flowchart TD
     Evidence[新しい会話・資料・反例] --> Interpret[変化の種類をモデルが判断]

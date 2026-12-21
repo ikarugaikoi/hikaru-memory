@@ -114,6 +114,8 @@ flowchart TD
 
 ## 修订与淡化
 
+开场与保存直接调用 Haskell 的修订模块。搜索和来源索引经 `_misekechi.py` 调用 `hikaru-misekechi`，共用修订链、原文定位和注记规则。`_taguri_revision.py` 核对自动递送涉及的来源与排除时段。见[示例和日期边界](corrections.md)。
+
 ```mermaid
 flowchart TD
     Evidence[新对话 / 新资料 / 反例] --> Interpret[模型判断变化的性质]

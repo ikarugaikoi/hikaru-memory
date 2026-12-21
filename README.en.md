@@ -18,15 +18,13 @@ This repository contains sanitized source, blank configuration, and integration 
 
 <!-- Keep the four most recent updates in descending date order across all three READMEs. -->
 
+**2026-12-21**　[Memory revisions and dates](docs/en/corrections.md)　Was Hikaru mistaken, or did things change later? Session start and retrieval now share a revision parser. A bad date on one quote leaves other quotes searchable.
+
 **2026-12-20**　[Eight studies on memory and replies](experiments/2026-12-20/README.en.md)　How far above chance is 94%? When does extra context hurt retrieval? Includes data and offline checks.
 
 **2026-12-20**　[Memory sources and devices](docs/en/update.md)　Trace entries to their sources, see revisit counts and check time between turns. OwnTime can retry saving work.
 
 **2026-12-19**　[Evaluating memory](experiments/2026-12-19/README.en.md)　Does a judge pick a different reply when the same two replies come with different context?
-
-**2026-12-11**　[When a reply seems to forget](experiments/2026-12-10-11/README.en.md)　Check what was recorded, what was retrieved and what the model used in its reply.
-
-**2026-11-04**　[Feedback on repeated expressions](docs/en/voice-feedback.md)　Optional feedback flags names and phrases the model has used often lately.
 
 ## What it is for
 
@@ -187,7 +185,7 @@ Configure the persona and tool-use instructions using the [English host template
 
 | Part | Technology | Responsibility |
 |---|---|---|
-| Core and activity state machine | Haskell, algebraic data types, Megaparsec, Aeson | Day boundaries, record formats, write procedures, revision protections, exclusion intervals, activity state |
+| Core and activity state machine | Haskell, algebraic data types, Megaparsec, Aeson | Day boundaries, record formats, write procedures, revision parsing and protection, exclusion intervals, activity state |
 | Autonomous decisions | Decay-weighted estimates, state dynamics, softmax, leaky evidence accumulation | Candidate proposals, continuation/exit, fatigue, budget, source balance |
 | Retrieval and indexing | Python, BM25, BGE-M3, NumPy, RRF | Transcript chunks, hybrid recall, catalog rebuilding, alias timelines |
 | Review and reflection | Tool-using model with explicit source/evidence structures | Interpret interaction, form summaries and hypotheses, identify counterexamples, decide responses |

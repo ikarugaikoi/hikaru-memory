@@ -54,7 +54,7 @@ Common entry point: `python3 scripts/hikaru TOOL ...`. The launcher configures p
 | `_embed --status` / `--stop` / `--prune` | Inspect/stop this installation's worker or remove stale vectors |
 | `_yonotsune.py` | Precompute general-language frequency for aliases; missing values do not count as high frequency |
 | `_ayame.py` | Form reflection candidates from conversation judgments/activity records; track support, counterexamples, revisions, and resurfacing. Some commands call a model |
-| `_misekechi.py` | Shared Python implementation for reading/annotating revisions, not another semantic judge |
+| `_misekechi.py` | Calls the Haskell helper `hikaru-misekechi` over pipes for [revision chains and notes](corrections.md) during retrieval and indexing |
 
 `omoide --mode hybrid` merges BM25 and semantic results. `--since`, `--until`, and `--only` constrain scope; `--context` controls adjacent passages; `--explain` shows component scores. The default searches transcripts; `--all` includes other memory records.
 
@@ -102,7 +102,7 @@ Entry: `python3 scripts/hikaru owntime ...`. Source: `Hikaru/OwnTime/`.
 ## Installation and validation scripts
 
 - `scripts/configure.py`: validate privacy phrases, generate shared Python/Haskell local values, create empty records without overwriting existing ones.
-- `scripts/build.py`: build core and OwnTime with a separate macOS compilation sandbox.
+- `scripts/build.py` builds the core, OwnTime and the revision helper in a separate macOS sandbox.
 - `scripts/hikaru`: set this installation's paths for tools.
 - `tests/smoke.py`: validate key paths with synthetic inputs in a temporary installation.
 - `scripts/package.py`: package only allowlisted public files, excluding generated local data and binaries.

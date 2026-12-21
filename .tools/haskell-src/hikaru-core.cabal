@@ -170,3 +170,51 @@ executable hikaru-core
     , random ==1.3.1
     , hashable ==1.5.1.0
     , unordered-containers ==0.2.21
+
+-- Python の道具（.tools/_misekechi.py）が、直しの読み方を聞く口。匿名の管だけで話す。
+-- 読み方そのものは上の核と同じモジュール。ここに並べるのは、そのうち要るものだけ。
+executable hikaru-misekechi
+  main-is: MisekechiMain.hs
+  hs-source-dirs: app, src
+  c-sources: cbits/time_compat.c
+  extra-libraries: icucore
+  other-modules:
+      Hikaru.Compat.Base64
+      Hikaru.Compat.Diagnostic
+      Hikaru.Compat.Exception
+      Hikaru.Compat.Json
+      Hikaru.Compat.Normalize
+      Hikaru.Compat.Number
+      Hikaru.Compat.Render
+      Hikaru.Compat.Text
+      Hikaru.Compat.Time
+      Hikaru.Compat.Unicode
+      Hikaru.Conversation.DateTime
+      Hikaru.Conversation.Types
+      Hikaru.HouseDay
+      Hikaru.Memory.Correction.Annotate
+      Hikaru.Memory.Correction.Check
+      Hikaru.Memory.Correction.Delivery
+      Hikaru.Memory.Correction.Parse
+      Hikaru.Memory.Correction.Summary
+      Hikaru.Memory.Correction.Types
+      Hikaru.Memory.Correction.Wire
+      Hikaru.Memory.Fade
+      Hikaru.Memory.FadeInstructions
+      Hikaru.Memory.FadePolicy
+      Hikaru.Memory.Strobe
+      Hikaru.Memory.Text
+      Hikaru.Memory.Yuugao
+      Hikaru.RecordText
+  default-language: GHC2021
+  ghc-options: -O2 -Wall -rtsopts=ignoreAll
+  build-depends:
+      base ==4.20.2.0
+    , aeson ==2.3.2.0
+    , megaparsec ==9.8.2
+    , bytestring ==0.12.2.0
+    , containers ==0.7
+    , scientific ==0.3.8.1
+    , text ==2.1.3
+    , time ==1.12.2
+    , vector ==0.13.2.0

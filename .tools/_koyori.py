@@ -55,7 +55,6 @@ RDY_DAY = date.fromisoformat(os.environ["HIKARU_IMPORT_DAY"]) if os.environ.get(
 
 SID = r"[0-9a-f]{3,}(?:-[0-9a-f]+)*-?"  # Prefixes may extend past a UUID's first hyphen.
 HEAD = re.compile(r"^\*\*(ふ|Claude)：\*\*\s*（(\d{1,2}):(\d{2})(?::(\d{2}))?(?:・(" + SID + r"))?）")
-STROBE_DAY = re.compile(r"^## (\d{4})年(\d{1,2})月(\d{1,2})日")
 KEEP = re.compile(r"[（(](ねゆき|いけび)[）)]\s*$")
 QUOTE = re.compile(r"「([^「」]{2,})」")
 HITOTOKI_TAG = re.compile(r"〔(" + SID + r") (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})〕")
@@ -103,16 +102,16 @@ def read_mark_inputs(folder):
 
 
 def read_keep_inputs(path):
-
+    """Collect marked quotes only under readable day headings."""
     try:
         text = read_protected_text(path)
     except FileNotFoundError:
         return []
     out, day = [], None
     for n, line in enumerate(text.splitlines(), 1):
-        m = STROBE_DAY.match(line)
-        if m:
-            day = date(int(m[1]), int(m[2]), int(m[3]))
+        d = _hk.strobe_day(line)
+        if d is not None:
+            day = None if d == _hk.UNREADABLE else d
             continue
         k = KEEP.search(line)
         if k and day and line.lstrip().startswith("- "):
@@ -535,12 +534,10 @@ def link_keeps(entries: list[Entry], texts, hand, keeps) -> Iterator[KeepReport]
 
 
 def add_strobe(entries: list[Entry], rep: KeepReport, parts, name: str) -> None:
-    strobe_lines, strobe_chunks = parts
-
-    # Match the whitespace normalization at chunk boundaries in omoide.chunks.
-    line = strobe_lines[rep.line - 1].strip()
-    ci = next((j for j, c in enumerate(strobe_chunks) if line in c), None)
-    if ci is not None:
+    strobe_chunks, owner, withheld = parts
+    # 原文に場面がない。ストロボメモリーの項目そのものを入れる
+    ci = owner[rep.line - 1]      # その行が入っている断片。同じ文がほかの見出しの下にもあるので、文では探さない
+    if ci is not None and ci not in withheld:     # 同じ断片に、日の読めない見出しの下の行も入っていれば、断片ごと入れない
         entries.append(Entry(Chunk(name, ci), _embed.sha(strobe_chunks[ci]), "strobe",
                              "verbatim" if rep.mark == "ねゆき" else "transcribed", day=rep.day, imp_why=[rep.mark]))
         rep.as_strobe = True
@@ -616,7 +613,9 @@ def build(sig=None):
         if not keep.hand and not keep.exact:
             if strobe_parts is None:
                 text = read_protected_text(strobe)
-                strobe_parts = text.splitlines(), omoide.chunks(text)
+                chunks = omoide.chunks(text)
+                hidden = omoide.hidden_chunks([(strobe.name, 0, chunks)], ())
+                strobe_parts = chunks, omoide.chunk_of_lines(text), hidden.get(strobe.name, ())
             add_strobe(entries, keep, strobe_parts, strobe.name)
         keeps.append(keep)
 

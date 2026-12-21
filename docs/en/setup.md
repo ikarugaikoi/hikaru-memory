@@ -2,6 +2,8 @@
 
 [中文](../setup.md) · **English** · [日本語](../ja/setup.md) · [Home](../../README.en.md)
 
+> For an existing installation, see [the upgrade steps](corrections.md). This version requires a rebuild of the binaries and indexes.
+
 [Source lookup, revisits, time and device setup](update.md) · [Seven device examples](devices.md)
 
 ## Environment and scope
@@ -56,7 +58,7 @@ These commands download dependencies. Locate the Cabal package database for GHC 
 python3 scripts/build.py --package-db /path/to/ghc-9.10.3-xxxx/package.db
 ```
 
-The build script puts logs and intermediate files in `.build/`. Compiler subprocesses cannot access the network and may write only to the build directory. It produces `.tools/bin/hikaru-core` and `.tools/bin/hikaru-owntime` and creates local command aliases. It neither installs scheduled jobs nor starts services.
+The build script puts logs and intermediate files in `.build/`. Compiler subprocesses cannot access the network and may write only to the build directory. It produces `.tools/bin/hikaru-core`, `.tools/bin/hikaru-owntime` and `.tools/bin/hikaru-misekechi` and creates local command aliases. It neither installs scheduled jobs nor starts services.
 
 ## 3. Basic checks and integration
 

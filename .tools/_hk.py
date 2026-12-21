@@ -73,6 +73,22 @@ def hikaru_day(dt):
     return (dt.astimezone(JST) - timedelta(hours=DAY_START)).date()
 
 
+STROBE_DAY = re.compile(r"^## (\d{4})年(\d{1,2})月(\d{1,2})日")
+UNREADABLE = "unreadable"
+
+
+def strobe_day(line):
+    """Return None for other lines, UNREADABLE for invalid days or years without a day-window margin."""
+    m = STROBE_DAY.match(line)
+    if not m:
+        return None
+    try:
+        day = date(int(m[1]), int(m[2]), int(m[3]))
+    except ValueError:
+        return UNREADABLE
+    return day if 1 < day.year < 9999 else UNREADABLE
+
+
 def entry_datetime(day, hh, mm, ss=0):
 
     d = day + timedelta(days=1) if hh < DAY_START else day

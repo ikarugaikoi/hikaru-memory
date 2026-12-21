@@ -7,7 +7,7 @@ import os
 import re
 import shlex
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -160,10 +160,8 @@ def entry_bodies():
     return bodies
 
 
-def layer0(ranges=()):
-
-
-
+def layer0(ranges=None):
+    """Filtered readers skip unreadable days even with empty ranges. Keep the unfiltered display intact."""
     text = read_protected_text(STROBE)
     out, day, hidden = {}, None, bool(ranges)
     for line in text.splitlines():
@@ -172,14 +170,11 @@ def layer0(ranges=()):
             # No-argument readers use the original month/day display, even for
             # a malformed date. The filtered path needs a real, dated section.
             day = f"{int(m.group(2))}/{int(m.group(3))}"
-            if ranges:
-                try:
-                    d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-                    hidden = day_excluded(d, ranges)
-                except (ValueError, OverflowError):
-                    hidden = True
+            if ranges is not None:
+                d = _hk.strobe_day(line)
+                hidden = d == _hk.UNREADABLE or day_excluded(d, ranges)
             continue
-        if ranges and re.match(r"^ {0,3}#{1,2}(?:[ \t]|$)", line):
+        if ranges and re.match(r"^ {0,3}#{1,2}(?:[ \t]|$)", line):  # 日の分からない見出し（月ごとの層など）の下は、範囲があれば確かめられないので入れない
             hidden = bool(ranges)
             continue
         mark = "（ねゆき）" if line.rstrip().endswith("（ねゆき）") else "（いけび）" if line.rstrip().endswith("（いけび）") else None

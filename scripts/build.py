@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build both binaries from source with a preinstalled GHC package database (macOS)."""
+"""Build the three binaries from source with a preinstalled GHC package database (macOS)."""
 import argparse
 import hashlib
 import json
@@ -27,12 +27,16 @@ def main():
     policy_file=build/'compile.sb';policy_file.write_text(policy)
     # Confirm that the isolated child starts; startup failures are not test evidence.
     subprocess.run(['/usr/bin/sandbox-exec','-f',str(policy_file),'/usr/bin/true'],check=True)
-    for target,mainfile in [('hikaru-core','Main.hs'),('hikaru-owntime','OwnTimeMain.hs')]:
+    for target,mainfile in [('hikaru-core','Main.hs'),('hikaru-owntime','OwnTimeMain.hs'),
+                            ('hikaru-misekechi','MisekechiMain.hs')]:
         out=build/target;out.mkdir(exist_ok=True)
+        helper = target == 'hikaru-misekechi'
+        flags = ['-O2','-rtsopts=ignoreAll'] if helper else ['-O1','-threaded','-rtsopts']
         cfiles=[]
         for path in (SRC/'cbits').glob('*.c'):
+            if helper and path.name != 'time_compat.c':continue
             dest=out/path.name;shutil.copyfile(path,dest);cfiles.append(str(dest))
-        cmd=['ghc','-XGHC2021','-O1','-threaded','-rtsopts','-hide-all-packages','-no-user-package-db','-package-env','-',
+        cmd=['ghc','-XGHC2021',*flags,'-hide-all-packages','-no-user-package-db','-package-env','-',
              '-package-db',str(args.package_db.resolve()),'-i'+str(SRC/'src'),'-i'+str(SRC/'.generated'),'-outputdir',str(out),'-tmpdir',str(out),
              '-o',str(out/target),'-licucore','-fdiagnostics-color=never']
         for pkg in PKGS:cmd+=['-package',pkg]
@@ -54,5 +58,5 @@ def main():
                         f"os.execv(sys.executable, [sys.executable, str(launcher), {name!r}, *sys.argv[1:]])\n")
         dest.chmod(0o700)
     (ROOT/'.local/compiled-settings.sha256').write_text(hashlib.sha256((ROOT/'.local/privacy.json').read_bytes()).hexdigest()+'\n')
-    print('Built hikaru-core and hikaru-owntime; no services installed or started.')
+    print('Built hikaru-core, hikaru-owntime and hikaru-misekechi; no services installed or started.')
 if __name__=='__main__':main()

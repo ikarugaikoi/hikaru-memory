@@ -54,7 +54,7 @@
 | `_embed --status` / `--stop` / `--prune` | 检查/停止本安装的 worker，或清理失效向量 |
 | `_yonotsune.py` | 为对象别名离线生成一般语言频率缓存；缺失词频不视为高频 |
 | `_ayame.py` | 根据会话判断或活动足迹形成反思候选，并记录支持、反例、修订和再次想起；部分命令会调用模型 |
-| `_misekechi.py` | Python 侧读取/标注修订的共享实现，不是另一个模型判断器 |
+| `_misekechi.py` | 通过管道调用 Haskell 辅助程序 `hikaru-misekechi`，供检索和索引读取[修订链与注记](corrections.md) |
 
 `omoide --mode hybrid` 合并 BM25 与语义结果；`--since`、`--until`、`--only` 限定检索范围，`--context` 控制相邻片段，`--explain` 显示各路分数。默认找原文，`--all` 扩展到其他记忆记录。
 
@@ -102,7 +102,7 @@
 ## 安装与验证脚本
 
 - `scripts/configure.py`：校验口令配置、生成 Python/Haskell 共用的本地值、建立空记录；不覆盖既有记录。
-- `scripts/build.py`：从源码构建核心与 OwnTime，保留独立的 macOS 编译沙盒。
+- `scripts/build.py` 在独立的 macOS 沙盒中编译核心、OwnTime 和修订辅助程序。
 - `scripts/hikaru`：为工具设置本安装路径。
 - `tests/smoke.py`：在临时安装目录使用合成输入验证关键链路。
 - `scripts/package.py`：只按公开文件清单打包，排除本地生成的数据与二进制。
